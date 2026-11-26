@@ -16,14 +16,14 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 Prerequisites: .NET 10 SDK. Uses RTK (Rust Token Killer) for token-optimized CLI commands — `rtk --version` to verify installation.
 
 ```bash
-# Build all four projects + tests
+# Build every project + tests
 dotnet build RailReaderCore.slnx -c Release
 
 # Run all tests
 dotnet test tests/RailReader.Core.Tests -c Release
 
 # Run a specific test class or method
-dotnet test tests/RailReader.Core.Tests --filter "ClassName=RailReader.Core.Tests.CameraTests"
+dotnet test tests/RailReader.Core.Tests --filter "FullyQualifiedName~RailReader.Core.Tests.CameraTests"
 dotnet test tests/RailReader.Core.Tests --filter "FullyQualifiedName~TestMethodName"
 
 # Run a single test repeatedly (useful for flaky test diagnostics)
@@ -61,7 +61,7 @@ dotnet pack RailReaderCore.slnx -c Release -o dist/
 
 ## NuGet Publishing
 
-All four projects produce NuGet packages sharing a single version set in `Directory.Build.props` (`VersionPrefix`). Package metadata (license, source link, deterministic builds) is centralized there.
+Every `src/` project (11) produces a NuGet package, sharing a single version set in `Directory.Build.props` (`VersionPrefix`). Package metadata (license, source link, deterministic builds) is centralized there.
 
 **Publishing workflow:** tag-triggered via `.github/workflows/build.yml` using NuGet Trusted Publishing (OIDC — no stored API keys). Pushing any `v*` tag publishes real packages to nuget.org.
 
@@ -85,18 +85,26 @@ Before publishing, test against the desktop app (`railreader2`) since public API
 RailReaderCore.slnx
 ├── src/RailReader.Core/             ← Portable abstractions: models, controllers, interfaces. No PDFium, no ONNX, no filesystem, no non-system NuGet deps.
 ├── src/RailReader.Core.Pdfium/      ← Desktop PDFium impls of IPdfTextService/IPdfLinkService/IPdfOutlineService + filesystem-backed AppConfig/AnnotationService/ConsoleLogger/LayoutModelLocator + native PDF annotation read/write (PdfAnnotationReader/Writer/Store, CompositeAnnotationStore)
+├── src/RailReader.Core.PdfPig/      ← Pure-managed (PdfPig) IPdfTextService/IPdfLinkService/IPdfOutlineService + IPdfRulingService — parsing only, no PDFium
 ├── src/RailReader.Core.Analysis/    ← ONNX-backed ILayoutAnalyzer (PP-DocLayoutV3, PP-DocLayout-S, Docling Heron)
+├── src/RailReader.Core.Analysis.WebGpu/ ← Opt-in GPU acceleration for the analyzers (ORT WebGPU plugin EP; `WebGpuAccelerator`)
 ├── src/RailReader.Core.Vlm.OpenAI/  ← IVlmService impl for OpenAI-compatible chat-completions endpoints
 ├── src/RailReader.Core.Vlm.Anthropic/ ← IVlmService impl for Claude (Anthropic Messages API, official SDK)
 ├── src/RailReader.Core.Ocr.RapidOcr/ ← IOcrService impl (RapidOcrNet / PaddleOCR PP-OCR ONNX) for pages with no text layer
 ├── src/RailReader.Renderer.Skia/    ← SkiaSharp rasterisation + IPdfServiceFactory (PDFium-backed)
+├── src/RailReader.Renderer.PdfPigSkia/ ← PDFium-free IPdfService/IPdfServiceFactory (Core.PdfPig + PdfPig.Rendering.Skia; serialised by `PdfPigGate`)
+├── src/RailReader.Export/           ← PDF→Markdown pipeline (`MarkdownExportService`, `LayoutAnalysisPipeline`, heading-level heuristics, per-block VLM transcription)
 └── tests/RailReader.Core.Tests/     ← xUnit headless tests
 ```
 
 Reference graph (all arrows point downward):
 
 ```
+Export           ──→ Core + Core.Pdfium + Core.Analysis(+WebGpu) + Renderer.Skia + Core.Vlm.OpenAI + Core.Vlm.Anthropic
 Renderer.Skia    ──→ Core + Core.Pdfium
+Renderer.PdfPigSkia ─→ Core + Core.PdfPig
+Core.Analysis.WebGpu ─→ Core + Core.Analysis
+Core.PdfPig      ──→ Core
 Core.Analysis    ──→ Core
 Core.Pdfium      ──→ Core
 Core.Vlm.OpenAI  ──→ Core
@@ -369,11 +377,11 @@ Activates above `CoreSettings.RailZoomThreshold` when analysis is available. Loc
 
 Tests in `tests/RailReader.Core.Tests/` are xUnit. `TestFixtures.cs` generates synthetic PDFs at runtime via SkiaSharp's `SKDocument.CreatePdf` — that's why the test project references `Renderer.Skia` even though the tests themselves exercise Core, Core.Pdfium, and Core.Analysis surfaces.
 
-**Flaky tests**: Use the loop command above to reproduce intermittently-failing tests. If a test fails under concurrency, run `dotnet test ... --no-parallel-level 1` to serialize execution.
+**Flaky tests**: Use the loop command above to reproduce intermittently-failing tests. The suite already runs serially: `AssemblyInfo.cs` sets `DisableTestParallelization = true`, because PDFium and PdfPig parsing the same bytes concurrently can deadlock the test host. Don't re-enable parallelism or move to scoped `[Collection]`s — nearly every class touches PDFium.
 
 **CI**: `.github/workflows/test.yml` runs the suite on `ubuntu-latest` and `windows-latest` for every PR and push to `main` (and via `workflow_dispatch` on any ref, for a release candidate). `build.yml` only publishes, on tags. Windows-only tests use `[WindowsFact]` (`DocumentIdentityWindowsTests`), which skips with a reason when the machine lacks 8.3 names, symlink rights or the `\\localhost\C$` admin share. CI sets `RAILREADER_REQUIRE_ADMIN_SHARE` so the share tests run and fail there instead of skipping.
 
-**Cross-backend isolation**: Do not write in-process tests that mix PDFium and PdfPig — they crash when loaded in the same process. Use golden-file comparisons or test each backend separately instead.
+**Cross-backend isolation**: PDFium and PdfPig tests share one process (`PdfPigServiceTests`) only because of the serial execution above; never run them concurrently. Parity checks across the two backends belong in golden-file comparisons, not in one test driving both at once.
 
 ## Debugging & Profiling
 
@@ -416,6 +424,6 @@ Tests in `tests/RailReader.Core.Tests/` are xUnit. `TestFixtures.cs` generates s
 
 ## Relationship to RailReader2 (the desktop app)
 
-The desktop app's `src/RailReader2/` (Avalonia UI shell), `src/RailReader2.Cli/` (headless CLI), and `src/RailReader.Export/` (Markdown export pipeline) currently consume these libraries via project references. When this repo is published as NuGet packages, the desktop app will switch to package references.
+The desktop app's `src/RailReader2/` (Avalonia UI shell) and `src/RailReader2.Cli/` (headless CLI) currently consume these libraries via project references. (`RailReader.Export`, the Markdown export pipeline, now lives in this repo under `src/`.) When this repo is published as NuGet packages, the desktop app will switch to package references.
 
 Until that switch happens, **structural changes in this repo must be tested against the desktop app**: changes to public APIs in Core, Core.Pdfium, Core.Analysis, or Renderer.Skia will break the desktop build until matching updates land there.
