@@ -199,6 +199,11 @@ public sealed partial class PdfTextService : IPdfTextService
         // invisible text is not ours to vouch for either way.
         bool fromOcr = HasOcrMark(page.GetMarkedContents());
 
+        // mathabx maths fonts extract as T1 placeholder text (#230): one Letter is one glyph.
+        MathabxTextRepair? mathabx = null;
+        string? lastFont = null;
+        var lastFamily = MathabxGlyphs.Family.None;
+
         float prevWordRight = float.NaN;
         float prevWordTop = float.NaN;
         float prevWordBottom = float.NaN;
@@ -274,6 +279,13 @@ public sealed partial class PdfTextService : IPdfTextService
                 }
                 else
                 {
+                    if (!ReferenceEquals(letter.FontName, lastFont))
+                    {
+                        lastFont = letter.FontName;
+                        lastFamily = MathabxGlyphs.FamilyOf(lastFont);
+                    }
+                    if (lastFamily != MathabxGlyphs.Family.None)
+                        (mathabx ??= new()).Add(lastFamily, lastFont!, sb.Length, value.Length);
                     foreach (var ch in value)
                     {
                         int index = sb.Length;
@@ -288,7 +300,16 @@ public sealed partial class PdfTextService : IPdfTextService
             prevWordBottom = wBottom;
         }
 
-        return new PageText(sb.ToString(), boxes) { FromOcr = fromOcr };
+        string text;
+        if (mathabx is null) text = sb.ToString();
+        else
+        {
+            var chars = new char[sb.Length];
+            sb.CopyTo(0, chars, chars.Length);
+            mathabx.Apply(chars);
+            text = new string(chars);
+        }
+        return new PageText(text, boxes) { FromOcr = fromOcr };
     }
 
     /// <summary>True when any letter sits inside an <see cref="OcrProvenance.MarkName"/> marked-content sequence.</summary>
