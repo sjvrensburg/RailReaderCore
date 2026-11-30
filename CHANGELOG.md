@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+- **Markdown export no longer drops failed VLM calls silently** (#234). A bad or missing API key,
+  an unknown model or an exhausted retry used to leave every block on its text-layer fallback
+  with nothing logged and nothing for the host to check. Now:
+  - each failed block is logged through the service's `ILogger` at Warn (page, block index, role
+    and error), with a summary Warn at the end of the export;
+  - `ExportProgress` gains `VlmBlocksAttempted`, `VlmBlocksFailed`, `VlmBlocksSkipped`,
+    `VlmFatalError` and `HasVlmFailures` (running totals; the final "Complete" report carries the
+    export's totals), so a host can warn or exit non-zero;
+  - `VlmService.VlmResult` gains `Fatal`, set by both clients for failures every later request
+    would repeat (missing configuration, 401, 403, 404, a malformed endpoint URL). After the first
+    one the export logs an Error and sends no more blocks; the rest fall back to text and are
+    counted as skipped.
+
+  All additions are `init` properties, so existing callers are unaffected. A block-crop render
+  failure is now logged at Warn (was Debug) and counted as failed.
+
 ## 0.96.0 — Claude VLM client works under NativeAOT (2026-11-30)
 
 - **`RailReader.Core.Vlm.Anthropic` now works under NativeAOT** (#232). It dropped the official

@@ -93,7 +93,7 @@ public sealed class AnthropicVlmClient : IVlmService
         CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(endpoint.Model))
-            return new VlmService.VlmResult(null, "VLM model not configured — check Settings");
+            return new VlmService.VlmResult(null, "VLM model not configured — check Settings") { Fatal = true };
         // One trimmed id for every path: a stray space in the setting must not make one path 404.
         string model = endpoint.Model.Trim();
 
@@ -135,9 +135,21 @@ public sealed class AnthropicVlmClient : IVlmService
         }
         catch (Exception ex)
         {
-            return new VlmService.VlmResult(null, DescribeError(ex, forTest: false));
+            return new VlmService.VlmResult(null, DescribeError(ex, forTest: false)) { Fatal = IsFatal(ex) };
         }
     }
+
+    /// <summary>
+    /// Whether every further request would fail the same way: an auth/permission rejection, an
+    /// unknown model (404) or a malformed endpoint URL. See <see cref="VlmService.VlmResult.Fatal"/>.
+    /// </summary>
+    internal static bool IsFatal(Exception ex) => ex switch
+    {
+        AnthropicApiException { StatusCode: HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden
+            or HttpStatusCode.NotFound } => true,
+        UriFormatException => true,
+        _ => false,
+    };
 
     public async Task<string?> TestConnectionAsync(VlmEndpointConfig endpoint, CancellationToken ct = default)
     {

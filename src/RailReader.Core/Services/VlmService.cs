@@ -45,7 +45,22 @@ public static class VlmService
     /// </summary>
     public enum PromptStyle { Instruction, Ocr }
 
-    public record VlmResult(string? Text, string? Error);
+    /// <summary>
+    /// The outcome of one <see cref="IVlmService.DescribeBlockAsync"/> call. <see cref="Text"/>
+    /// can be set together with <see cref="Error"/> (a structured-output parse failure returns the
+    /// raw reply); a result with no text means the block was not transcribed.
+    /// </summary>
+    public record VlmResult(string? Text, string? Error)
+    {
+        /// <summary>
+        /// The failure is one every further request to the same endpoint and model would repeat:
+        /// missing configuration, a rejected or unauthorised key (401/403), an unknown model or
+        /// endpoint path (404), a malformed endpoint URL. A batch caller such as the Markdown export
+        /// stops sending requests after one. Rate limits, 5xx, timeouts, refusals and parse failures
+        /// are not fatal.
+        /// </summary>
+        public bool Fatal { get; init; }
+    }
 
     /// <summary>
     /// Returns the prompt text for an action under the given style. When

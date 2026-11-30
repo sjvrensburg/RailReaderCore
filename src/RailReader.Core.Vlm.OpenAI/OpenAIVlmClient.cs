@@ -24,10 +24,10 @@ public sealed class OpenAIVlmClient : IVlmService
         CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(endpoint.Endpoint))
-            return new VlmService.VlmResult(null, "VLM not configured — check Settings");
+            return new VlmService.VlmResult(null, "VLM not configured — check Settings") { Fatal = true };
 
         if (string.IsNullOrWhiteSpace(endpoint.Model))
-            return new VlmService.VlmResult(null, "VLM model not configured — check Settings");
+            return new VlmService.VlmResult(null, "VLM model not configured — check Settings") { Fatal = true };
 
         try
         {
@@ -76,15 +76,24 @@ public sealed class OpenAIVlmClient : IVlmService
         }
         catch (ClientResultException ex) when (ex.Status == 401)
         {
-            return new VlmService.VlmResult(null, "Invalid API key");
+            return new VlmService.VlmResult(null, "Invalid API key") { Fatal = true };
         }
         catch (ClientResultException ex)
         {
-            return new VlmService.VlmResult(null, $"API error ({ex.Status}): {ex.Message}");
+            // 403 (key lacks access) and 404 (unknown model, or a typo in the endpoint's path) would
+            // fail every further request too.
+            return new VlmService.VlmResult(null, $"API error ({ex.Status}): {ex.Message}")
+            {
+                Fatal = ex.Status is 403 or 404,
+            };
         }
         catch (HttpRequestException ex)
         {
             return new VlmService.VlmResult(null, $"Cannot reach VLM endpoint: {ex.Message}");
+        }
+        catch (UriFormatException ex)
+        {
+            return new VlmService.VlmResult(null, $"Invalid VLM endpoint URL: {ex.Message}") { Fatal = true };
         }
         catch (Exception ex)
         {
