@@ -24,6 +24,9 @@
     <Content Include="../fixtures/rotation/*.pdf"
              Link="fixtures/rotation/%(Filename)%(Extension)"
              CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../fixtures/mathabx/*.pdf"
+             Link="fixtures/mathabx/%(Filename)%(Extension)"
+             CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

@@ -15,6 +15,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="RailReader.Core.Tests" />
     <InternalsVisibleTo Include="RailReader.Core.Pdfium" />
+    <InternalsVisibleTo Include="RailReader.Core.PdfPig" />
     <InternalsVisibleTo Include="RailReader.Core.Analysis" />
     <InternalsVisibleTo Include="RailReader.Core.Vlm.OpenAI" />
     <InternalsVisibleTo Include="RailReader.Core.Vlm.Anthropic" />

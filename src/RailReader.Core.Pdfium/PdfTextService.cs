@@ -92,6 +92,8 @@ public sealed partial class PdfTextService : IPdfTextService
                         charBoxes.Add(new CharBox(i, 0, 0, 0, 0, angle));
                     }
                 }
+                // mathabx maths fonts extract as T1 placeholder text (#230); one char for one.
+                CollectMathabxGlyphs(textPage, textChars)?.Apply(textChars);
                 string text = new string(textChars);
 
                 return new PageText(text, charBoxes)

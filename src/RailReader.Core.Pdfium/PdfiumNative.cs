@@ -301,6 +301,14 @@ internal static class PdfiumNative
     // display frame at /Rotate 0 — LaTeX \rotatebox{90} (visually 90° CCW) text
     // reports 270°, and /Rotate never affects it (content-stream angle only).
     [DllImport(Lib)] internal static extern float FPDFText_GetCharAngle(IntPtr textPage, int index);
+    // 1 for a character PDFium synthesised (an inferred space or line break), 0 for one drawn
+    // by the content stream, -1 on error. A synthesised character can still report the
+    // neighbouring glyph's text object, so it must be filtered before reading the font.
+    [DllImport(Lib)] internal static extern int FPDFText_IsGenerated(IntPtr textPage, int index);
+    // The text object that drew the character; owned by the page, not to be destroyed.
+    [DllImport(Lib)] internal static extern IntPtr FPDFText_GetTextObject(IntPtr textPage, int index);
+    [DllImport(Lib)] internal static extern bool FPDFText_GetCharOrigin(IntPtr textPage, int index,
+        out double x, out double y);
     [DllImport(Lib)] internal static extern int FPDFText_CountRects(IntPtr textPage, int startIndex, int count);
     [DllImport(Lib)] internal static extern bool FPDFText_GetRect(IntPtr textPage, int rectIndex,
         ref double left, ref double top, ref double right, ref double bottom);

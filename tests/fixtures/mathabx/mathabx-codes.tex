@@ -1,0 +1,22 @@
+% Fixture for issue #230: every glyph of the mathabx fonts matha10, mathb10,
+% mathx10, in code order, sixteen to a line. Built with pdflatex, which embeds
+% them as Type 1 fonts with their built-in (T1-named) encoding and no ToUnicode,
+% exactly as arXiv's pipeline does. Rebuild: pdflatex mathabx-codes.tex
+\pdfcompresslevel=9 \pdfobjcompresslevel=2
+\pdfgentounicode=0
+\pdfmapfile{+mathabx.map}
+\documentclass{article}
+\usepackage[margin=1cm,paperheight=60cm]{geometry}
+\pagestyle{empty}
+\font\fa=matha10 \font\fb=mathb10 \font\fx=mathx10 scaled 600
+\newcount\c
+\def\row#1#2{\c=#2\relax\noindent
+  \loop #1\char\c\ \advance\c by 1 \ifnum\c<\numexpr#2+16\relax\repeat\par}
+\def\allcodes#1{\c=0 \loop \ifnum\c<256 {\count255=\c \row{#1}{\count255}}\advance\c by 16 \repeat}
+\begin{document}
+\allcodes\fa
+\newpage
+\allcodes\fb
+\newpage
+\allcodes\fx
+\end{document}

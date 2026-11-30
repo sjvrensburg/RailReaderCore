@@ -199,6 +199,14 @@ public sealed partial class PdfTextService : IPdfTextService
         // invisible text is not ours to vouch for either way.
         bool fromOcr = HasOcrMark(page.GetMarkedContents());
 
+        // mathabx maths fonts extract as T1 placeholder text (#230): one Letter is one glyph.
+        MathabxTextRepair? mathabx = null;
+        string? lastFont = null;
+        var lastFamily = MathabxGlyphs.Family.None;
+        // sb.Length just after the last mathabx glyph: slot 0x20 of each font (¬, ≬, the
+        // text-size {) extracts as ' ', which must not pass for word-separating whitespace.
+        int mathabxEnd = -1;
+
         float prevWordRight = float.NaN;
         float prevWordTop = float.NaN;
         float prevWordBottom = float.NaN;
@@ -235,7 +243,10 @@ public sealed partial class PdfTextService : IPdfTextService
                 // there isn't whitespace already on either side.
                 char lastChar  = sb.Length > 0 ? sb[sb.Length - 1] : '\0';
                 char firstChar = word.Text.Length > 0 ? word.Text[0] : '\0';
-                bool boundaryAlreadyWhitespace = char.IsWhiteSpace(lastChar) || char.IsWhiteSpace(firstChar);
+                bool lastIsSpace  = char.IsWhiteSpace(lastChar) && sb.Length != mathabxEnd;
+                bool firstIsSpace = char.IsWhiteSpace(firstChar)
+                    && MathabxGlyphs.FamilyOf(word.Letters[0].FontName) == MathabxGlyphs.Family.None;
+                bool boundaryAlreadyWhitespace = lastIsSpace || firstIsSpace;
 
                 if (sameLine)
                 {
@@ -274,12 +285,20 @@ public sealed partial class PdfTextService : IPdfTextService
                 }
                 else
                 {
+                    if (!ReferenceEquals(letter.FontName, lastFont))
+                    {
+                        lastFont = letter.FontName;
+                        lastFamily = MathabxGlyphs.FamilyOf(lastFont);
+                    }
+                    if (lastFamily != MathabxGlyphs.Family.None)
+                        (mathabx ??= new()).Add(lastFamily, lastFont!, sb.Length, value.Length);
                     foreach (var ch in value)
                     {
                         int index = sb.Length;
                         sb.Append(ch);
                         boxes.Add(new CharBox(index, left, top, right, bottom, angle));
                     }
+                    if (lastFamily != MathabxGlyphs.Family.None) mathabxEnd = sb.Length;
                 }
             }
 
@@ -288,7 +307,16 @@ public sealed partial class PdfTextService : IPdfTextService
             prevWordBottom = wBottom;
         }
 
-        return new PageText(sb.ToString(), boxes) { FromOcr = fromOcr };
+        string text;
+        if (mathabx is null) text = sb.ToString();
+        else
+        {
+            var chars = new char[sb.Length];
+            sb.CopyTo(0, chars, chars.Length);
+            mathabx.Apply(chars);
+            text = new string(chars);
+        }
+        return new PageText(text, boxes) { FromOcr = fromOcr };
     }
 
     /// <summary>True when any letter sits inside an <see cref="OcrProvenance.MarkName"/> marked-content sequence.</summary>
