@@ -9,8 +9,9 @@
   `HttpClient` with a source-generated `JsonSerializerContext`; the requests it sends are
   unchanged (image + prompt, `output_config.format` json_schema, `fallbacks: "default"` with the
   `server-side-fallback-2026-07-01` beta on Anthropic's own API). It keeps the SDK's transport
-  behaviour: two retries on 408/409/429/5xx and connection failures (honouring `retry-after-ms` /
-  `retry-after` / `x-should-retry`), a 10-minute per-attempt timeout. Credentials and base URL with
+  behaviour: two retries on 408/409/429/5xx, on a timed-out attempt (10 minutes each) and on a
+  transient connection failure, including one that drops mid-reply (not a DNS or TLS failure),
+  honouring `retry-after-ms` / `retry-after` / `x-should-retry`; it sends a `User-Agent`. Credentials and base URL with
   a blank config are read from `ANTHROPIC_API_KEY` (`x-api-key`), then `ANTHROPIC_AUTH_TOKEN`
   (bearer), and `ANTHROPIC_BASE_URL`. **Behaviour change:** profiles from `ant auth login` are no
   longer picked up; set a key or one of those variables instead. A generic API error now reads

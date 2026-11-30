@@ -83,6 +83,7 @@ public class AnthropicVlmClientTransportTests
         Assert.Equal("sk-test", req.Headers["x-api-key"]);
         Assert.False(req.Headers.ContainsKey("anthropic-beta"));
         Assert.StartsWith("application/json", req.Headers["content-type"]);
+        Assert.StartsWith("RailReader.Core.Vlm.Anthropic/", req.Headers["user-agent"]);
 
         using var body = JsonDocument.Parse(req.Body);
         Assert.Equal("claude-opus-5-5", body.RootElement.GetProperty("model").GetString());
@@ -203,6 +204,81 @@ public class AnthropicVlmClientTransportTests
         var (client, _, _) = Make(null, Reply(HttpStatusCode.BadGateway, "<html>bad gateway</html>",
             ("x-should-retry", "false")));
         Assert.Equal("API error (502): <html>bad gateway</html>", await client.TestConnectionAsync(Config()));
+    }
+
+    /// <summary>A 200 whose body stream breaks partway, as when a proxy resets the connection.</summary>
+    private sealed class BrokenStream : Stream
+    {
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => 0; set => throw new NotSupportedException(); }
+        public override int Read(byte[] buffer, int offset, int count) =>
+            throw new IOException("Unable to read data from the transport connection");
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken ct = default) =>
+            ValueTask.FromException<int>(new IOException("Unable to read data from the transport connection"));
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
+    private static Func<HttpResponseMessage> BrokenBody() =>
+        () => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new BrokenStream()) };
+
+    private static Func<HttpResponseMessage> Throw(Exception ex) => () => throw ex;
+
+    [Fact]
+    public async Task Connection_dropped_mid_body_is_retried()
+    {
+        var (client, handler, delays) = Make(null, BrokenBody(), Ok("fine"));
+        var result = await client.DescribeBlockAsync(Png, VlmService.BlockAction.LaTeX, Config());
+        Assert.Equal("fine", result.Text);
+        Assert.Equal(2, handler.Requests.Count);
+        Assert.Equal([0], delays);
+    }
+
+    [Fact]
+    public async Task Connection_dropped_mid_body_every_time_reads_as_unreachable()
+    {
+        var (client, handler, _) = Make(null, BrokenBody());
+        var result = await client.DescribeBlockAsync(Png, VlmService.BlockAction.LaTeX, Config());
+        Assert.StartsWith("Cannot reach VLM endpoint: ", result.Error);
+        Assert.Equal(AnthropicVlmClient.MaxRetries + 1, handler.Requests.Count);
+    }
+
+    [Fact]
+    public async Task Timed_out_attempt_is_retried_then_reported()
+    {
+        // A cancellation the caller didn't ask for is the per-attempt timeout firing.
+        var (retried, handler, _) = Make(null, Throw(new TaskCanceledException("timeout")), Ok("fine"));
+        Assert.Equal("fine", (await retried.DescribeBlockAsync(Png, VlmService.BlockAction.LaTeX, Config())).Text);
+        Assert.Equal(2, handler.Requests.Count);
+
+        var (exhausted, handler2, _) = Make(null, Throw(new TaskCanceledException("timeout")));
+        Assert.Equal("Connection timed out", await exhausted.TestConnectionAsync(Config()));
+        Assert.Equal(AnthropicVlmClient.MaxRetries + 1, handler2.Requests.Count);
+    }
+
+    [Theory]
+    [InlineData(HttpRequestError.NameResolutionError)]
+    [InlineData(HttpRequestError.SecureConnectionError)]
+    public async Task Permanent_connection_failures_are_not_retried(HttpRequestError error)
+    {
+        var (client, handler, delays) = Make(null, Throw(new HttpRequestException(error, "nope")));
+        Assert.Equal("Cannot reach endpoint: nope", await client.TestConnectionAsync(Config()));
+        Assert.Single(handler.Requests);
+        Assert.Empty(delays);
+    }
+
+    [Fact]
+    public async Task Refused_connection_is_retried()
+    {
+        var (client, handler, _) = Make(null,
+            Throw(new HttpRequestException(HttpRequestError.ConnectionError, "refused")), Ok("fine"));
+        Assert.Null(await client.TestConnectionAsync(Config()));
+        Assert.Equal(2, handler.Requests.Count);
     }
 
     [Fact]

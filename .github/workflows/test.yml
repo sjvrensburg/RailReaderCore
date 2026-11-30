@@ -69,7 +69,12 @@ jobs:
         run: |
           dotnet publish tools/vlm-aot-probe -c Release -r linux-x64 -o aot-probe
           python3 tools/vlm-aot-probe/stub_server.py 8765 &
-          sleep 1
+          stub=$!
+          trap 'kill $stub' EXIT
+          for i in $(seq 1 50); do
+            (exec 3<>/dev/tcp/127.0.0.1/8765) 2>/dev/null && break
+            sleep 0.2
+          done
           ./aot-probe/vlm-aot-probe http://127.0.0.1:8765
 
       - name: Upload test results

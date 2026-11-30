@@ -63,6 +63,13 @@ public sealed class AnthropicVlmClient : IVlmService
     /// </summary>
     private static readonly HttpClient SharedHttp = new() { Timeout = Timeout.InfiniteTimeSpan };
 
+    /// <summary>
+    /// Sent with every request: some gateways and WAFs reject a request with none, and the 403 they
+    /// answer with would read as a permissions problem.
+    /// </summary>
+    internal static readonly string UserAgent =
+        $"RailReader.Core.Vlm.Anthropic/{typeof(AnthropicVlmClient).Assembly.GetName().Version?.ToString(3) ?? "0.0.0"}";
+
     private readonly HttpClient _http;
     private readonly Func<string, string?> _getEnv;
     private readonly Func<int, TimeSpan?, TimeSpan> _retryDelay;
@@ -241,52 +248,72 @@ public sealed class AnthropicVlmClient : IVlmService
 
         for (int attempt = 0; ; attempt++)
         {
+            bool lastAttempt = attempt >= MaxRetries;
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(RequestTimeout);
 
-            HttpResponseMessage response;
+            HttpStatusCode status;
+            string json;
+            bool retryable;
+            TimeSpan? retryAfter;
+            // One attempt is the send *and* the body read: with ResponseHeadersRead the body arrives
+            // after SendAsync returns, and a connection dropped mid-body is as transient as one
+            // dropped before the headers.
             try
             {
                 using var message = BuildHttpRequest(uri, body, endpoint, beta);
-                response = await _http.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
-            }
-            catch (HttpRequestException) when (attempt < MaxRetries)
-            {
-                await Task.Delay(_retryDelay(attempt, null), ct);
-                continue;
+                using var response = await _http.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+                json = await response.Content.ReadAsStringAsync(timeout.Token);
+                status = response.StatusCode;
+                retryable = !response.IsSuccessStatusCode && ShouldRetry(response);
+                retryAfter = retryable ? RetryAfter(response) : null;
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested)
             {
-                throw new TimeoutException("Connection timed out");
+                // The per-attempt timeout fired, not the caller.
+                if (lastAttempt) throw new TimeoutException("Connection timed out");
+                await Task.Delay(_retryDelay(attempt, null), ct);
+                continue;
             }
-
-            using (response)
+            catch (Exception ex) when (ex is HttpRequestException or IOException && !ct.IsCancellationRequested)
             {
-                string json;
-                try
-                {
-                    json = await response.Content.ReadAsStringAsync(timeout.Token);
-                }
-                catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-                {
-                    throw new TimeoutException("Connection timed out");
-                }
-
-                if (response.IsSuccessStatusCode)
-                {
-                    return JsonSerializer.Deserialize(json, MessagesJsonContext.Default.MessagesResponse)
-                        ?? throw new InvalidDataException("Empty response body");
-                }
-
-                if (attempt < MaxRetries && ShouldRetry(response))
-                {
-                    await Task.Delay(_retryDelay(attempt, RetryAfter(response)), ct);
-                    continue;
-                }
-
-                throw new AnthropicApiException(response.StatusCode, ParseErrorMessage(json));
+                if (lastAttempt || !IsTransient(ex))
+                    throw ex as HttpRequestException ?? new HttpRequestException(ex.Message, ex);
+                await Task.Delay(_retryDelay(attempt, null), ct);
+                continue;
             }
+
+            if ((int)status is >= 200 and < 300)
+            {
+                return JsonSerializer.Deserialize(json, MessagesJsonContext.Default.MessagesResponse)
+                    ?? throw new InvalidDataException("Empty response body");
+            }
+
+            if (!lastAttempt && retryable)
+            {
+                await Task.Delay(_retryDelay(attempt, retryAfter), ct);
+                continue;
+            }
+
+            throw new AnthropicApiException(status, ParseErrorMessage(json));
         }
+    }
+
+    /// <summary>
+    /// Whether a transport failure may succeed on a retry: a refused, reset or truncated connection
+    /// may; a DNS miss, a TLS failure or a protocol/configuration mismatch will fail the same way again.
+    /// </summary>
+    internal static bool IsTransient(Exception ex)
+    {
+        var error = ex switch
+        {
+            HttpRequestException http => http.HttpRequestError,
+            HttpIOException io => io.HttpRequestError,
+            IOException => HttpRequestError.ResponseEnded,   // a socket dropped mid-read
+            _ => HttpRequestError.Unknown,
+        };
+        return error is HttpRequestError.ConnectionError or HttpRequestError.ResponseEnded
+            or HttpRequestError.HttpProtocolError or HttpRequestError.Unknown;
     }
 
     private HttpRequestMessage BuildHttpRequest(Uri uri, byte[] body, VlmEndpointConfig endpoint, string? beta)
@@ -297,6 +324,7 @@ public sealed class AnthropicVlmClient : IVlmService
         };
         message.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
         message.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        message.Headers.TryAddWithoutValidation("user-agent", UserAgent);
         message.Headers.TryAddWithoutValidation("anthropic-version", ApiVersion);
         if (beta != null)
             message.Headers.TryAddWithoutValidation("anthropic-beta", beta);
