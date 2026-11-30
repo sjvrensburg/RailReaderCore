@@ -60,6 +60,14 @@ public static class VlmService
         /// are not fatal.
         /// </summary>
         public bool Fatal { get; init; }
+
+        /// <summary>
+        /// No HTTP response came back: the connection failed or timed out (after the client's own
+        /// retries). One such failure may be a blip, so it is not <see cref="Fatal"/>, but a batch
+        /// caller can stop after several in a row — the Markdown export stops after
+        /// three (#234).
+        /// </summary>
+        public bool Unreachable { get; init; }
     }
 
     /// <summary>

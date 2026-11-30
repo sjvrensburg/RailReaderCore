@@ -403,6 +403,7 @@ public sealed class MarkdownExportService : IMarkdownExportService
                     }
 
                     VlmService.VlmResult result;
+                    string? fatal = null;
                     if (request.Png == null)
                     {
                         result = new VlmService.VlmResult(null, "Failed to render crop");
@@ -414,6 +415,8 @@ public sealed class MarkdownExportService : IMarkdownExportService
                             request.Png, request.Action, vlmEndpoint,
                             options.VlmPromptStyle,
                             options.VlmStructuredOutput, ct);
+                        // Only a request that was sent says anything about the endpoint.
+                        fatal = result.Fatal ? result.Error : tally.RecordUnreachable(result);
                     }
 
                     if (result.Error != null && !ct.IsCancellationRequested)
@@ -430,10 +433,10 @@ public sealed class MarkdownExportService : IMarkdownExportService
                             logger.Warn($"{where}: {result.Error}; using the raw VLM reply");
                         }
 
-                        if (result.Fatal && tally.TrySetFatal(result.Error))
+                        if (fatal != null && tally.TrySetFatal(fatal))
                         {
                             logger.Error($"[Export] Stopping VLM transcription for the rest of the export: "
-                                + $"{result.Error}. Remaining blocks fall back to their text-layer content.");
+                                + $"{fatal}. Remaining blocks fall back to their text-layer content.");
                         }
                     }
 
@@ -459,7 +462,13 @@ public sealed class MarkdownExportService : IMarkdownExportService
     /// </summary>
     internal sealed class VlmTally
     {
-        private int _attempted, _failed, _skipped;
+        /// <summary>
+        /// Unreachable failures in a row (<see cref="VlmService.VlmResult.Unreachable"/>) after which
+        /// the export treats the endpoint as down and stops sending.
+        /// </summary>
+        public const int MaxConsecutiveUnreachable = 3;
+
+        private int _attempted, _failed, _skipped, _unreachableRun;
         private string? _fatalError;
 
         public int Attempted => Volatile.Read(ref _attempted);
@@ -471,6 +480,24 @@ public sealed class MarkdownExportService : IMarkdownExportService
         public void AddAttempted() => Interlocked.Increment(ref _attempted);
         public void AddFailed(int n) => Interlocked.Add(ref _failed, n);
         public void AddSkipped(int n) => Interlocked.Add(ref _skipped, n);
+
+        /// <summary>
+        /// Tracks the run of consecutive <see cref="VlmService.VlmResult.Unreachable"/> results: any
+        /// other reply ends it. Returns the error to stop on once the run reaches
+        /// <see cref="MaxConsecutiveUnreachable"/>, else null.
+        /// </summary>
+        public string? RecordUnreachable(VlmService.VlmResult result)
+        {
+            if (!result.Unreachable)
+            {
+                Interlocked.Exchange(ref _unreachableRun, 0);
+                return null;
+            }
+            int run = Interlocked.Increment(ref _unreachableRun);
+            return run >= MaxConsecutiveUnreachable
+                ? $"{result.Error} ({run} failures in a row)"
+                : null;
+        }
 
         /// <summary>Records the first fatal error; false if one was already recorded.</summary>
         public bool TrySetFatal(string error) =>

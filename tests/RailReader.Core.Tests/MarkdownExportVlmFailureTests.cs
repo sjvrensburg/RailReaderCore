@@ -120,6 +120,41 @@ public class MarkdownExportVlmFailureTests
     }
 
     [Fact]
+    public async Task Three_unreachable_failures_in_a_row_stop_further_requests()
+    {
+        var vlm = new StubVlm(_ => new VlmService.VlmResult(null, "Cannot reach VLM endpoint: refused") { Unreachable = true });
+        var tally = new MarkdownExportService.VlmTally();
+        var logger = new CapturingLogger();
+
+        await Run(vlm, 10, tally, logger);
+
+        Assert.Equal(MarkdownExportService.VlmTally.MaxConsecutiveUnreachable, vlm.Calls);
+        Assert.Equal(3, tally.Failed);
+        Assert.Equal(7, tally.Skipped);
+        Assert.Contains("Cannot reach VLM endpoint", tally.FatalError);
+        Assert.Contains("3 failures in a row", tally.FatalError);
+        Assert.Single(logger.Errors);
+    }
+
+    [Fact]
+    public async Task A_reply_between_unreachable_failures_resets_the_run()
+    {
+        // Unreachable, unreachable, success, repeated: never three in a row.
+        var vlm = new StubVlm(call => call % 3 == 0
+            ? new VlmService.VlmResult("ok", null)
+            : new VlmService.VlmResult(null, "Cannot reach VLM endpoint: blip") { Unreachable = true });
+        var tally = new MarkdownExportService.VlmTally();
+        var logger = new CapturingLogger();
+
+        await Run(vlm, 9, tally, logger);
+
+        Assert.Equal(9, vlm.Calls);
+        Assert.Null(tally.FatalError);
+        Assert.Equal(6, tally.Failed);
+        Assert.Empty(logger.Errors);
+    }
+
+    [Fact]
     public async Task A_parse_failure_keeps_the_raw_reply_and_is_not_counted_as_failed()
     {
         var vlm = new StubVlm(_ => new VlmService.VlmResult("raw", "Structured parse failed: x"));

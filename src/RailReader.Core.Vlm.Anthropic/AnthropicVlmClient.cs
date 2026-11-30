@@ -135,7 +135,11 @@ public sealed class AnthropicVlmClient : IVlmService
         }
         catch (Exception ex)
         {
-            return new VlmService.VlmResult(null, DescribeError(ex, forTest: false)) { Fatal = IsFatal(ex) };
+            return new VlmService.VlmResult(null, DescribeError(ex, forTest: false))
+            {
+                Fatal = IsFatal(ex),
+                Unreachable = IsUnreachable(ex),
+            };
         }
     }
 
@@ -152,6 +156,13 @@ public sealed class AnthropicVlmClient : IVlmService
         UriFormatException or NotSupportedException => true,
         _ => false,
     };
+
+    /// <summary>
+    /// Whether no HTTP response came back: a connection failure or a timed-out attempt, after the
+    /// transport's retries. See <see cref="VlmService.VlmResult.Unreachable"/>.
+    /// </summary>
+    internal static bool IsUnreachable(Exception ex) =>
+        ex is HttpRequestException or TimeoutException or TaskCanceledException;
 
     public async Task<string?> TestConnectionAsync(VlmEndpointConfig endpoint, CancellationToken ct = default)
     {

@@ -184,6 +184,15 @@ public class AnthropicVlmClientTransportTests
     }
 
     [Fact]
+    public void Connection_failures_and_timeouts_are_unreachable_not_fatal()
+    {
+        Assert.True(AnthropicVlmClient.IsUnreachable(new HttpRequestException("refused")));
+        Assert.True(AnthropicVlmClient.IsUnreachable(new TaskCanceledException()));
+        Assert.False(AnthropicVlmClient.IsFatal(new HttpRequestException("refused")));
+        Assert.False(AnthropicVlmClient.IsUnreachable(new InvalidOperationException()));
+    }
+
+    [Fact]
     public async Task Transient_failures_are_retried_then_succeed()
     {
         var (client, handler, delays) = Make(null,

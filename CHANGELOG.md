@@ -14,6 +14,12 @@
     would repeat (missing configuration, 401, 403, 404, a malformed endpoint URL). After the first
     one the export logs an Error and sends no more blocks; the rest fall back to text and are
     counted as skipped.
+  - `VlmService.VlmResult` also gains `Unreachable`: no HTTP response came back (a connection
+    failure or timeout, after the client's own retries). One is not fatal, but the export stops
+    after three in a row, so a downed server or mistyped host no longer costs a request and a
+    warning per block. The OpenAI-compatible client now recognises a connection failure at all:
+    the SDK wraps it in an `AggregateException`, which used to be reported as a generic
+    `VLM error: Retry failed after 4 tries…` and is now `Cannot reach VLM endpoint: …`.
 
   All additions are `init` properties, so existing callers are unaffected. A block-crop render
   failure is now logged at Warn (was Debug) and counted as failed.
