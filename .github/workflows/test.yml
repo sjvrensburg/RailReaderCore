@@ -62,6 +62,21 @@ jobs:
       - name: Test
         run: dotnet test tests/RailReader.Core.Tests -c Release --no-build --logger "console;verbosity=normal" --logger trx --results-directory TestResults
 
+      # #232: the Anthropic VLM client must work in a NativeAOT host (the railreader2 CLI is one).
+      # Publishing fails on any trim/AOT warning; the native binary then talks to a stub server.
+      - name: NativeAOT smoke test (Vlm.Anthropic)
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          dotnet publish tools/vlm-aot-probe -c Release -r linux-x64 -o aot-probe
+          python3 tools/vlm-aot-probe/stub_server.py 8765 &
+          stub=$!
+          trap 'kill $stub' EXIT
+          for i in $(seq 1 50); do
+            (exec 3<>/dev/tcp/127.0.0.1/8765) 2>/dev/null && break
+            sleep 0.2
+          done
+          ./aot-probe/vlm-aot-probe http://127.0.0.1:8765
+
       - name: Upload test results
         if: failure()
         uses: actions/upload-artifact@v7
