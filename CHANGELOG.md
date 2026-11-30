@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.96.0 — Claude VLM client works under NativeAOT (2026-11-30)
 
 - **`RailReader.Core.Vlm.Anthropic` now works under NativeAOT** (#232). It dropped the official
   `Anthropic` .NET SDK, whose request/response models use reflection-based `System.Text.Json` and
