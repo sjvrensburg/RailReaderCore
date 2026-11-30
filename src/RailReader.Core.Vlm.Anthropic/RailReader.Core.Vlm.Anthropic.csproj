@@ -8,7 +8,7 @@
     <NoWarn>CA1416</NoWarn>
     <IsPackable>true</IsPackable>
     <PackageId>RailReader.Core.Vlm.Anthropic</PackageId>
-    <Description>Anthropic (Claude) IVlmService implementation for RailReader, built on the official Anthropic .NET SDK. Talks to the Messages API at api.anthropic.com or any compatible base URL.</Description>
+    <Description>Anthropic (Claude) IVlmService implementation for RailReader, with no SDK dependency (HttpClient + source-generated JSON, NativeAOT-safe). Talks to the Messages API at api.anthropic.com or any compatible base URL.</Description>
     <PackageReadmeFile>README.md</PackageReadmeFile>
   </PropertyGroup>
 
@@ -18,10 +18,6 @@
 
   <ItemGroup>
     <ProjectReference Include="../RailReader.Core/RailReader.Core.csproj" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <PackageReference Include="Anthropic" Version="13.10.0" />
   </ItemGroup>
 
   <ItemGroup>

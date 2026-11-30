@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+- **`RailReader.Core.Vlm.Anthropic` now works under NativeAOT** (#232). It dropped the official
+  `Anthropic` .NET SDK, whose request/response models use reflection-based `System.Text.Json` and
+  failed every request in an AOT host (the railreader2 CLI) despite the package's
+  `IsAotCompatible`. `AnthropicVlmClient` now posts to `/v1/messages` itself over a shared
+  `HttpClient` with a source-generated `JsonSerializerContext`; the requests it sends are
+  unchanged (image + prompt, `output_config.format` json_schema, `fallbacks: "default"` with the
+  `server-side-fallback-2026-07-01` beta on Anthropic's own API). It keeps the SDK's transport
+  behaviour: two retries on 408/409/429/5xx and connection failures (honouring `retry-after-ms` /
+  `retry-after` / `x-should-retry`), a 10-minute per-attempt timeout. Credentials and base URL with
+  a blank config are read from `ANTHROPIC_API_KEY` (`x-api-key`), then `ANTHROPIC_AUTH_TOKEN`
+  (bearer), and `ANTHROPIC_BASE_URL`. **Behaviour change:** profiles from `ant auth login` are no
+  longer picked up; set a key or one of those variables instead. A generic API error now reads
+  `API error (<status>): <message>`. The package has no NuGet dependencies beyond Core. A new
+  `tools/vlm-aot-probe` publishes a NativeAOT console app against the package (warnings as
+  errors) and runs it against `stub_server.py`; CI runs it on Linux.
+
 ## 0.95.0 — mathabx maths in the text layer (2026-11-30)
 
 - **mathabx maths now extracts as its symbols** (#230). The mathabx fonts (`TeX-matha`,

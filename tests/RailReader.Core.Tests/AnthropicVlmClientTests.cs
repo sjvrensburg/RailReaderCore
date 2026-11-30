@@ -9,9 +9,9 @@ using Xunit;
 namespace RailReader.Core.Tests;
 
 /// <summary>
-/// <see cref="AnthropicVlmClient"/> request shape and error mapping, and the provider plumbing that
-/// picks it. No network: requests are inspected before sending, and the one call that reaches the
-/// client pipeline uses a pre-cancelled token.
+/// <see cref="AnthropicVlmClient"/> request shape, transport and error mapping, and the provider
+/// plumbing that picks it. No network: requests are inspected before sending, or go to a stub
+/// <see cref="HttpMessageHandler"/>.
 /// </summary>
 public class AnthropicVlmClientTests
 {
@@ -20,16 +20,18 @@ public class AnthropicVlmClientTests
     [Fact]
     public void Describe_request_sends_the_image_then_the_prompt()
     {
-        var p = AnthropicVlmClient.BuildDescribeParams(Png, VlmService.BlockAction.LaTeX, "claude-opus-5-5",
+        var p = AnthropicVlmClient.BuildDescribeRequest(Png, VlmService.BlockAction.LaTeX, "claude-opus-5-5",
             VlmService.PromptStyle.Instruction, structuredOutput: false);
 
-        using var json = JsonDocument.Parse(p.ToString());
-        var root = json.RootElement.GetProperty("BodyData");
+        using var json = JsonDocument.Parse(AnthropicVlmClient.Serialize(p));
+        var root = json.RootElement;
         Assert.Equal("claude-opus-5-5", root.GetProperty("model").GetString());
         Assert.Equal(AnthropicVlmClient.MaxOutputTokens, root.GetProperty("max_tokens").GetInt32());
 
+        Assert.Equal("user", root.GetProperty("messages")[0].GetProperty("role").GetString());
         var content = root.GetProperty("messages")[0].GetProperty("content");
         Assert.Equal("image", content[0].GetProperty("type").GetString());
+        Assert.False(content[0].TryGetProperty("text", out _));
         var source = content[0].GetProperty("source");
         Assert.Equal("base64", source.GetProperty("type").GetString());
         Assert.Equal("image/png", source.GetProperty("media_type").GetString());
@@ -38,17 +40,19 @@ public class AnthropicVlmClientTests
         Assert.Equal("text", content[1].GetProperty("type").GetString());
         Assert.Equal(VlmService.GetPrompt(VlmService.BlockAction.LaTeX, VlmService.PromptStyle.Instruction, false),
             content[1].GetProperty("text").GetString());
+        Assert.False(content[1].TryGetProperty("source", out _));
         Assert.False(root.TryGetProperty("output_config", out _));
+        Assert.False(root.TryGetProperty("fallbacks", out _));
     }
 
     [Fact]
     public void Structured_request_constrains_output_to_the_action_schema()
     {
-        var p = AnthropicVlmClient.BuildDescribeParams(Png, VlmService.BlockAction.Markdown, "claude-opus-5-5",
+        var p = AnthropicVlmClient.BuildDescribeRequest(Png, VlmService.BlockAction.Markdown, "claude-opus-5-5",
             VlmService.PromptStyle.Instruction, structuredOutput: true);
 
-        using var json = JsonDocument.Parse(p.ToString());
-        var format = json.RootElement.GetProperty("BodyData").GetProperty("output_config").GetProperty("format");
+        using var json = JsonDocument.Parse(AnthropicVlmClient.Serialize(p));
+        var format = json.RootElement.GetProperty("output_config").GetProperty("format");
         Assert.Equal("json_schema", format.GetProperty("type").GetString());
         var schema = format.GetProperty("schema");
         Assert.Equal("object", schema.GetProperty("type").GetString());
@@ -74,13 +78,12 @@ public class AnthropicVlmClientTests
     [Fact]
     public void Fallback_request_opts_into_default_routing_with_the_same_content()
     {
-        var p = AnthropicVlmClient.BuildFallbackDescribeParams(Png, VlmService.BlockAction.Description,
-            "claude-opus-5-5", VlmService.PromptStyle.Instruction, structuredOutput: true);
+        var p = AnthropicVlmClient.BuildDescribeRequest(Png, VlmService.BlockAction.Description,
+            "claude-opus-5-5", VlmService.PromptStyle.Instruction, structuredOutput: true, serverFallback: true);
 
-        using var json = JsonDocument.Parse(p.ToString());
-        var body = json.RootElement.GetProperty("BodyData");
+        using var json = JsonDocument.Parse(AnthropicVlmClient.Serialize(p));
+        var body = json.RootElement;
         Assert.Equal("default", body.GetProperty("fallbacks").GetString());
-        Assert.Contains(AnthropicVlmClient.ServerFallbackBeta, p.ToString());
 
         var content = body.GetProperty("messages")[0].GetProperty("content");
         Assert.Equal("image", content[0].GetProperty("type").GetString());

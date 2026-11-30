@@ -18,8 +18,8 @@ public enum VlmProvider
 
     /// <summary>
     /// Anthropic Messages API (Claude) — <c>RailReader.Core.Vlm.Anthropic</c>. The endpoint is
-    /// optional (blank means <c>https://api.anthropic.com</c>), and a blank API key falls back
-    /// to the <c>ANTHROPIC_API_KEY</c> environment variable.
+    /// optional (blank means <c>ANTHROPIC_BASE_URL</c>, then <c>https://api.anthropic.com</c>), and
+    /// a blank API key falls back to <c>ANTHROPIC_API_KEY</c>, then <c>ANTHROPIC_AUTH_TOKEN</c>.
     /// </summary>
     Anthropic,
 }
