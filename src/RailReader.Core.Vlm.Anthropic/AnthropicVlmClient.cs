@@ -141,13 +141,15 @@ public sealed class AnthropicVlmClient : IVlmService
 
     /// <summary>
     /// Whether every further request would fail the same way: an auth/permission rejection, an
-    /// unknown model (404) or a malformed endpoint URL. See <see cref="VlmService.VlmResult.Fatal"/>.
+    /// unknown model (404) or a malformed or unsupported endpoint URL. See <see cref="VlmService.VlmResult.Fatal"/>.
     /// </summary>
     internal static bool IsFatal(Exception ex) => ex switch
     {
         AnthropicApiException { StatusCode: HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden
             or HttpStatusCode.NotFound } => true,
-        UriFormatException => true,
+        // A URL with no or an unsupported scheme ("localhost:8080" parses with scheme "localhost"):
+        // HttpClient rejects it the same way every time.
+        UriFormatException or NotSupportedException => true,
         _ => false,
     };
 

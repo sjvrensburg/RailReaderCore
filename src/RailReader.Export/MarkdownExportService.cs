@@ -176,8 +176,10 @@ public sealed class MarkdownExportService : IMarkdownExportService
 
         if (vlmTally.HasFailures)
         {
-            _logger.Warn($"[Export] VLM transcription failed for {vlmTally.Failed + vlmTally.Skipped} of "
-                + $"{vlmTally.Attempted + vlmTally.Skipped} block(s) ({vlmTally.Skipped} not sent); "
+            // Failed includes blocks whose crop could not be rendered, which were never sent, so
+            // it is not a fraction of Attempted.
+            _logger.Warn($"[Export] VLM transcription failed for {vlmTally.Failed + vlmTally.Skipped} "
+                + $"block(s) ({vlmTally.Attempted} request(s) sent, {vlmTally.Skipped} block(s) not sent); "
                 + "they fell back to their text-layer content");
         }
         progress?.Report(vlmTally.Stamp(new ExportProgress(pages.Count, pages.Count, "Complete")));
@@ -297,13 +299,20 @@ public sealed class MarkdownExportService : IMarkdownExportService
 
         if (vlmTargets.Count == 0) return;
 
-        // An earlier page hit a failure every request would repeat: don't render crops for, or
-        // send, blocks the endpoint will refuse.
+        // An earlier page hit a failure every request would repeat: don't send blocks the endpoint
+        // will refuse. Figure crops are still rendered when the caller wants the image files, so a
+        // fatal VLM error doesn't also drop the figures from later pages.
+        bool wantFigureFiles = options.IncludeFigureImages && options.FigureOutputDir != null;
         if (tally.FatalError != null)
         {
             tally.AddSkipped(vlmTargets.Count);
-            return;
+            if (!wantFigureFiles)
+                return;
+            vlmTargets = vlmTargets.Where(t => t.Action == VlmService.BlockAction.Description).ToList();
+            if (vlmTargets.Count == 0)
+                return;
         }
+        bool sendToVlm = tally.FatalError == null;
 
         var bboxes = vlmTargets.Select(t => t.Block.BBox).ToList();
         List<byte[]?> pngs;
@@ -315,6 +324,11 @@ public sealed class MarkdownExportService : IMarkdownExportService
         }
         catch (Exception ex)
         {
+            if (!sendToVlm)
+            {
+                _logger.Warn($"[Export] Page {pageIdx + 1}: could not render figure crops: {ex.Message}");
+                return;
+            }
             _logger.Warn($"[Export] Page {pageIdx + 1}: could not render block crops for the VLM, "
                 + $"{vlmTargets.Count} block(s) fall back to text: {ex.Message}");
             tally.AddFailed(vlmTargets.Count);
@@ -337,6 +351,9 @@ public sealed class MarkdownExportService : IMarkdownExportService
                 }
             }
         }
+
+        if (!sendToVlm)
+            return;
 
         var requests = vlmTargets
             .Select((t, i) => new VlmBlockRequest(t.Index, t.Block.Role, t.Action, pngs[i]))
