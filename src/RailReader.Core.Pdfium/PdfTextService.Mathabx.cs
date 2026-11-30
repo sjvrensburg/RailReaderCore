@@ -45,7 +45,7 @@ public sealed partial class PdfTextService
             var fam = families![f];
             if (HasTextMapping(f, fam, text, glyphs)) continue;
             repair ??= new();
-            foreach (var (start, length) in glyphs) repair.Add(fam, start, length);
+            foreach (var (start, length) in glyphs) repair.Add(fam, f, start, length);
         }
         return repair;
     }
@@ -59,7 +59,10 @@ public sealed partial class PdfTextService
     /// layer maps <c>d</c> to <c>u</c>, the glyph found for <c>u</c> is the one found for
     /// <c>d</c>'s placeholder; by glyph name, <c>u</c> finds the slot T1 names after it instead.
     /// One matching slot settles it. It can miss a mapping (slot 0; a ToUnicode that also maps an
-    /// unused code to <c>u</c>, which the reverse lookup finds first) but never invents one.
+    /// unused code to <c>u</c>, which the reverse lookup finds first; a value other than the
+    /// table's symbol, which <see cref="MathabxTextRepair"/> catches instead). It compares
+    /// outlines, not glyph identity, so two slots drawn identically would count as a match and
+    /// leave the font unrepaired (rare: it takes two identical outlines in one font).
     /// </summary>
     private static bool HasTextMapping(IntPtr font, MathabxGlyphs.Family family, char[] text,
         List<(int Start, int Length)> glyphs)

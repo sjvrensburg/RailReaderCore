@@ -294,10 +294,12 @@ public sealed partial class PdfTextService : IPdfTextService
                         lastFont = letter.FontName;
                         lastFamily = MathabxGlyphs.FamilyOf(lastFont);
                     }
-                    if (lastFamily != MathabxGlyphs.Family.None
-                        && letter.GetFont() is { } font
-                        && MapsByGlyphName(font, lastFamily, ref byGlyphName))
-                        (mathabx ??= new()).Add(lastFamily, sb.Length, value.Length);
+                    if (lastFamily != MathabxGlyphs.Family.None)
+                    {
+                        var font = letter.GetFont();
+                        if (MapsByGlyphName(font, lastFamily, ref byGlyphName))
+                            (mathabx ??= new()).Add(lastFamily, (object?)font ?? lastFont!, sb.Length, value.Length);
+                    }
                     foreach (var ch in value)
                     {
                         int index = sb.Length;
@@ -325,13 +327,21 @@ public sealed partial class PdfTextService : IPdfTextService
         return new PageText(text, boxes) { FromOcr = fromOcr };
     }
 
-    private static bool MapsByGlyphName(IFont font, MathabxGlyphs.Family family,
+    private static bool MapsByGlyphName(IFont? font, MathabxGlyphs.Family family,
         ref Dictionary<IFont, bool>? cache)
     {
+        // No font to ask: assume the usual case (no ToUnicode), as PDFium does when its probe
+        // finds nothing, rather than silently dropping the #230 repair.
+        if (font is null) return true;
         cache ??= new(ReferenceEqualityComparer.Instance);
         if (!cache.TryGetValue(font, out bool byName))
-            cache[font] = byName = !MathabxGlyphs.MapsToSymbols(family,
-                code => font.TryGetUnicode(code, out var u) ? u : null);
+            cache[font] = byName = !MathabxGlyphs.MapsToSymbols(family, code =>
+            {
+                // MapsToSymbols asks about every slot, not only codes the page drew; a font
+                // that can't answer for one must not fail the whole page's text.
+                try { return font.TryGetUnicode(code, out var u) ? u : null; }
+                catch (Exception) { return null; }
+            });
         return byName;
     }
 

@@ -111,17 +111,20 @@ public class MathabxGlyphsTests
     }
 
     [Fact]
-    public void Repair_skips_a_glyph_that_is_not_a_placeholder_without_dropping_its_font()
+    public void A_font_with_any_glyph_that_is_not_a_placeholder_is_left_alone()
     {
-        // The backend has already judged the font to map by glyph name (#231); an odd character in
-        // it no longer switches the repair off for the rest of its glyphs.
-        var text = "\u201C\0p".ToCharArray();
+        // Font R's real ToUnicode writes ∣ (U+2223) where the table chose |, so the exact checks
+        // miss it; its "+" must not be read as the T1 slot 0x2B. Font S is repaired.
+        object r = "R", sFont = "S";
+        var text = "+\u2223=\u201Cp".ToCharArray();
         var repair = new MathabxTextRepair();
-        repair.Add(Family.A, 0, 1);
-        repair.Add(Family.A, 1, 1);
-        repair.Add(Family.A, 2, 1);
+        repair.Add(Family.A, r, 0, 1);
+        repair.Add(Family.A, r, 1, 1);
+        repair.Add(Family.A, r, 2, 1);
+        repair.Add(Family.A, sFont, 3, 1);
+        repair.Add(Family.A, sFont, 4, 1);
         repair.Apply(text);
-        Assert.Equal("=\0(", new string(text));
+        Assert.Equal("+\u2223==(", new string(text));
     }
 
     [Fact]

@@ -214,24 +214,40 @@ internal static partial class MathabxGlyphs
 /// <summary>
 /// Collects the mathabx glyphs of one page while a backend builds its text, then repairs them
 /// (<see cref="MathabxGlyphs"/>). The backend adds only glyphs of fonts it has found to map codes
-/// by glyph name (PdfPig: not <see cref="MathabxGlyphs.MapsToSymbols"/>; PDFium probes the same question); a glyph that
-/// is not a placeholder of its font is left as it is.
+/// by glyph name (PdfPig: not <see cref="MathabxGlyphs.MapsToSymbols"/>; PDFium probes the same
+/// question). Those checks recognise a real ToUnicode only when it maps a slot to exactly the
+/// symbol the table chose, so a font with any glyph on the page that is not one of its
+/// placeholders is skipped as well: a ToUnicode that writes U+2223 for |, a negation with
+/// U+0338, or a private-use value is real too. Text mapped by glyph name never trips this: every
+/// slot's placeholder, with or without pdfTeX's name-derived ToUnicode, was measured on both
+/// backends.
 /// </summary>
 internal sealed class MathabxTextRepair
 {
-    private readonly List<(MathabxGlyphs.Family Family, int Start, int Length)> _glyphs = [];
+    private readonly List<(MathabxGlyphs.Family Family, object Font, int Start, int Length)> _glyphs = [];
 
-    /// <summary>Records that characters [<paramref name="start"/>, +<paramref name="length"/>) of the page text are one glyph.</summary>
-    internal void Add(MathabxGlyphs.Family family, int start, int length) =>
-        _glyphs.Add((family, start, length));
+    /// <summary>
+    /// Records that characters [<paramref name="start"/>, +<paramref name="length"/>) of the page
+    /// text are one glyph of <paramref name="font"/>: any value that tells the page's fonts apart
+    /// by <see cref="object.Equals(object)"/> (PDFium's font handle, PdfPig's font object).
+    /// </summary>
+    internal void Add(MathabxGlyphs.Family family, object font, int start, int length) =>
+        _glyphs.Add((family, font, start, length));
 
     /// <summary>Rewrites the recorded glyphs of <paramref name="text"/> in place.</summary>
     internal void Apply(Span<char> text)
     {
+        HashSet<object>? realText = null;
         foreach (var g in _glyphs)
         {
-            if (g.Start >= 0 && g.Start + g.Length <= text.Length)
-                MathabxGlyphs.TryRepair(g.Family, text.Slice(g.Start, g.Length));
+            if (g.Start < 0 || g.Start + g.Length > text.Length
+                || !MathabxGlyphs.IsPlaceholder(g.Family, text.Slice(g.Start, g.Length)))
+                (realText ??= []).Add(g.Font);
+        }
+        foreach (var g in _glyphs)
+        {
+            if (realText?.Contains(g.Font) == true) continue;
+            MathabxGlyphs.TryRepair(g.Family, text.Slice(g.Start, g.Length));
         }
     }
 }
