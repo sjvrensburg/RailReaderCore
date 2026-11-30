@@ -99,16 +99,18 @@ internal static partial class MathabxGlyphs
         return true;
     }
 
+    private static Dictionary<byte, string?>? TableOf(Family family) => family switch
+    {
+        Family.A => s_matha,
+        Family.B => s_mathb,
+        Family.X => s_mathx,
+        _ => null,
+    };
+
     private static bool TryResolve(Family family, ReadOnlySpan<char> glyph, out string? symbol)
     {
         symbol = null;
-        var table = family switch
-        {
-            Family.A => s_matha,
-            Family.B => s_mathb,
-            Family.X => s_mathx,
-            _ => null,
-        };
+        var table = TableOf(family);
         if (table is null || glyph.IsEmpty || !s_lookup.TryGetValue(glyph, out var slots)) return false;
         // A placeholder can name two slots (U+00DF is SS without a ToUnicode and germandbls
         // either way). One the font lacks can't be it; if the font has both, it is ambiguous.
@@ -124,40 +126,112 @@ internal static partial class MathabxGlyphs
         if (found > 1) symbol = null;
         return found > 0;
     }
+
+    // ---- Is the font's text mapping the glyph-name one? (#231) ---------------------------------
+    //
+    // A font is repaired only when its text layer maps codes as the T1 glyph names say: no
+    // ToUnicode, or one pdfTeX derived from those names (\pdfgentounicode; arXiv has both).
+    // Whether the font has a /ToUnicode at all says nothing, so the backends ask how it maps codes.
+
+    // slot -> every placeholder a text layer was measured to report for it. Built on first use
+    // (not in a static initialiser, whose order against the generated file's is undefined); a
+    // race builds it twice, harmlessly.
+    private static Dictionary<byte, List<string>>? s_bySlotCache;
+
+    private static Dictionary<byte, List<string>> BySlot => s_bySlotCache ??= BuildBySlot();
+
+    private static Dictionary<byte, List<string>> BuildBySlot()
+    {
+        var bySlot = new Dictionary<byte, List<string>>();
+        foreach (var (placeholder, slots) in s_placeholders)
+            foreach (byte slot in slots)
+            {
+                if (!bySlot.TryGetValue(slot, out var list)) bySlot[slot] = list = [];
+                list.Add(placeholder);
+            }
+        return bySlot;
+    }
+
+    /// <summary>True when <paramref name="text"/> is what a text layer reports for <paramref name="slot"/> by glyph name.</summary>
+    internal static bool IsPlaceholderOf(byte slot, ReadOnlySpan<char> text)
+    {
+        if (!BySlot.TryGetValue(slot, out var placeholders)) return false;
+        foreach (var p in placeholders)
+            if (text.SequenceEqual(p)) return true;
+        return false;
+    }
+
+    /// <summary>
+    /// True when a <paramref name="family"/> font's text layer maps some slot to the symbol the font
+    /// draws there (<paramref name="unicodeOf"/>: the text for a code, or null) — a real ToUnicode,
+    /// so its text is not placeholder text. Only a slot whose symbol differs from its placeholders
+    /// can tell. Asking for agreement on every code instead fails on subset fonts: a code the subset
+    /// lacks is mapped by a fallback (PdfPig uses a standard encoding: 0x80 reads as €), which is
+    /// neither the placeholder nor the symbol. No slot's symbol is what WinAnsi, MacRoman or
+    /// Latin-1 give for its code, except the two that are their own placeholder (| and #).
+    /// </summary>
+    internal static bool MapsToSymbols(Family family, Func<int, string?> unicodeOf)
+    {
+        var table = TableOf(family);
+        if (table is null) return false;
+        foreach (var (slot, symbol) in table)
+        {
+            if (string.IsNullOrEmpty(symbol) || symbol[0] == Filler || IsPlaceholderOf(slot, symbol)) continue;
+            if (unicodeOf(slot) == symbol) return true;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// For a backend that can't read the mapping (PDFium): the slots of a <paramref name="family"/>
+    /// font that draw <paramref name="symbol"/>, each with a one-character placeholder that names no
+    /// other slot. If the font's text layer maps such a slot to <paramref name="symbol"/>, looking
+    /// both up as glyphs lands on that one slot; by glyph name, <paramref name="symbol"/> lands on
+    /// the slot T1 names after it instead. Slot 0 is left out: PDFium's reverse lookup can't find it.
+    /// </summary>
+    internal static List<(byte Slot, char Placeholder)> SlotsDrawing(Family family, ReadOnlySpan<char> symbol)
+    {
+        var probes = new List<(byte, char)>();
+        var table = TableOf(family);
+        if (table is null || symbol.Length != 1) return probes;
+        foreach (var (slot, s) in table)
+        {
+            if (slot == 0 || s is null || !symbol.SequenceEqual(s)) continue;
+            if (!BySlot.TryGetValue(slot, out var placeholders)) continue;
+            foreach (var p in placeholders)
+            {
+                if (p.Length == 1 && p[0] != symbol[0] && s_placeholders[p].Length == 1)
+                {
+                    probes.Add((slot, p[0]));
+                    break;
+                }
+            }
+        }
+        return probes;
+    }
 }
 
 /// <summary>
 /// Collects the mathabx glyphs of one page while a backend builds its text, then repairs them
-/// (<see cref="MathabxGlyphs"/>). A font any of whose glyphs is not a recognised placeholder
-/// is left alone entirely: it carries a real ToUnicode map, and its <c>=</c> must not be read
-/// as the T1 slot 0x3D.
+/// (<see cref="MathabxGlyphs"/>). The backend adds only glyphs of fonts it has found to map codes
+/// by glyph name (PdfPig: not <see cref="MathabxGlyphs.MapsToSymbols"/>; PDFium probes the same question); a glyph that
+/// is not a placeholder of its font is left as it is.
 /// </summary>
 internal sealed class MathabxTextRepair
 {
-    private readonly List<(MathabxGlyphs.Family Family, string Font, int Start, int Length)> _glyphs = [];
+    private readonly List<(MathabxGlyphs.Family Family, int Start, int Length)> _glyphs = [];
 
-    /// <summary>
-    /// Records that characters [<paramref name="start"/>, +<paramref name="length"/>) of the page
-    /// text are one glyph of font <paramref name="font"/>: any string that tells the page's fonts
-    /// apart (the base name with its subset tag, or with the backend's font handle).
-    /// </summary>
-    internal void Add(MathabxGlyphs.Family family, string font, int start, int length) =>
-        _glyphs.Add((family, font, start, length));
+    /// <summary>Records that characters [<paramref name="start"/>, +<paramref name="length"/>) of the page text are one glyph.</summary>
+    internal void Add(MathabxGlyphs.Family family, int start, int length) =>
+        _glyphs.Add((family, start, length));
 
     /// <summary>Rewrites the recorded glyphs of <paramref name="text"/> in place.</summary>
     internal void Apply(Span<char> text)
     {
-        HashSet<string>? realToUnicode = null;
         foreach (var g in _glyphs)
         {
-            if (g.Start < 0 || g.Start + g.Length > text.Length
-                || !MathabxGlyphs.IsPlaceholder(g.Family, text.Slice(g.Start, g.Length)))
-                (realToUnicode ??= new(StringComparer.Ordinal)).Add(g.Font);
-        }
-        foreach (var g in _glyphs)
-        {
-            if (realToUnicode?.Contains(g.Font) == true) continue;
-            MathabxGlyphs.TryRepair(g.Family, text.Slice(g.Start, g.Length));
+            if (g.Start >= 0 && g.Start + g.Length <= text.Length)
+                MathabxGlyphs.TryRepair(g.Family, text.Slice(g.Start, g.Length));
         }
     }
 }

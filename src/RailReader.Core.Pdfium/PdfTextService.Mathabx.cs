@@ -6,15 +6,15 @@ public sealed partial class PdfTextService
 {
     /// <summary>
     /// Finds the characters a page's mathabx fonts drew (issue #230, see <see cref="MathabxGlyphs"/>),
-    /// one entry per glyph. Null when the page uses none. Caller holds <see cref="PdfiumGate.Lock"/>.
+    /// one entry per glyph, keeping only fonts whose text maps codes by glyph name (#231). Null when
+    /// there is nothing to repair. Caller holds <see cref="PdfiumGate.Lock"/>.
     /// </summary>
     private static MathabxTextRepair? CollectMathabxGlyphs(IntPtr textPage, char[] text)
     {
-        MathabxTextRepair? repair = null;
-        Dictionary<IntPtr, (MathabxGlyphs.Family Family, string? Name)>? fonts = null;
-        IntPtr lastObj = IntPtr.Zero;
+        Dictionary<IntPtr, MathabxGlyphs.Family>? families = null;
+        Dictionary<IntPtr, List<(int Start, int Length)>>? glyphsByFont = null;
+        IntPtr lastObj = IntPtr.Zero, font = IntPtr.Zero;
         var family = MathabxGlyphs.Family.None;
-        string? name = null;
 
         for (int i = 0; i < text.Length;)
         {
@@ -25,25 +25,77 @@ public sealed partial class PdfTextService
             if (obj != lastObj)
             {
                 lastObj = obj;
-                IntPtr font = FPDFTextObj_GetFont(obj);
-                fonts ??= [];
-                if (!fonts.TryGetValue(font, out var f))
-                {
-                    string? baseName = ReadFontBaseName(font);
-                    // PDFium strips the subset tag, so two embedded subsets (a figure's own
-                    // TeX-matha10 beside the text's) share a base name: key by the handle too,
-                    // or one font's real ToUnicode would exempt the other.
-                    fonts[font] = f = (MathabxGlyphs.FamilyOf(baseName), $"{baseName}@{font:x}");
-                }
-                (family, name) = f;
+                font = FPDFTextObj_GetFont(obj);
+                families ??= [];
+                if (!families.TryGetValue(font, out family))
+                    families[font] = family = MathabxGlyphs.FamilyOf(ReadFontBaseName(font));
             }
             if (family == MathabxGlyphs.Family.None) { i++; continue; }
 
             int length = GlyphLength(textPage, text, i, obj);
-            (repair ??= new()).Add(family, name!, i, length);
+            glyphsByFont ??= [];
+            (glyphsByFont.TryGetValue(font, out var list) ? list : glyphsByFont[font] = []).Add((i, length));
             i += length;
         }
+        if (glyphsByFont is null) return null;
+
+        MathabxTextRepair? repair = null;
+        foreach (var (f, glyphs) in glyphsByFont)
+        {
+            var fam = families![f];
+            if (HasTextMapping(f, fam, text, glyphs)) continue;
+            repair ??= new();
+            foreach (var (start, length) in glyphs) repair.Add(fam, start, length);
+        }
         return repair;
+    }
+
+    /// <summary>
+    /// True when the font's text layer maps codes to what they draw rather than by glyph name — a
+    /// real ToUnicode — judged from the characters it drew on this page (#231). PDFium can't say
+    /// what a font maps or which code a character came from, but <c>FPDFFont_GetGlyphPath</c>
+    /// looks a character up through the font's ToUnicode first and its encoding second. So for each
+    /// character <c>u</c> the font drew, and each slot <c>d</c> that draws <c>u</c>: if the text
+    /// layer maps <c>d</c> to <c>u</c>, the glyph found for <c>u</c> is the one found for
+    /// <c>d</c>'s placeholder; by glyph name, <c>u</c> finds the slot T1 names after it instead.
+    /// One matching slot settles it. It can miss a mapping (slot 0; a ToUnicode that also maps an
+    /// unused code to <c>u</c>, which the reverse lookup finds first) but never invents one.
+    /// </summary>
+    private static bool HasTextMapping(IntPtr font, MathabxGlyphs.Family family, char[] text,
+        List<(int Start, int Length)> glyphs)
+    {
+        var tried = new HashSet<char>();
+        foreach (var (start, length) in glyphs)
+        {
+            if (length != 1 || !tried.Add(text[start])) continue;
+            char u = text[start];
+            foreach (var (_, placeholder) in MathabxGlyphs.SlotsDrawing(family, [u]))
+                if (SameGlyphOutline(font, u, placeholder)) return true;
+        }
+        return false;
+    }
+
+    private static bool SameGlyphOutline(IntPtr font, char a, char b)
+    {
+        // The path belongs to the font; it is not freed. Size is irrelevant to the comparison.
+        IntPtr pa = FPDFFont_GetGlyphPath(font, a, 1f);
+        IntPtr pb = FPDFFont_GetGlyphPath(font, b, 1f);
+        if (pa == IntPtr.Zero || pb == IntPtr.Zero) return false;
+        int n = FPDFGlyphPath_CountGlyphSegments(pa);
+        if (n <= 0 || n != FPDFGlyphPath_CountGlyphSegments(pb)) return false;
+        for (int k = 0; k < n; k++)
+        {
+            IntPtr sa = FPDFGlyphPath_GetGlyphPathSegment(pa, k);
+            IntPtr sb = FPDFGlyphPath_GetGlyphPathSegment(pb, k);
+            float ax = 0, ay = 0, bx = 0, by = 0;
+            if (FPDFPathSegment_GetType(sa) != FPDFPathSegment_GetType(sb)
+                || FPDFPathSegment_GetClose(sa) != FPDFPathSegment_GetClose(sb)
+                || !FPDFPathSegment_GetPoint(sa, ref ax, ref ay)
+                || !FPDFPathSegment_GetPoint(sb, ref bx, ref by)
+                || ax != bx || ay != by)
+                return false;
+        }
+        return true;
     }
 
     /// <summary>

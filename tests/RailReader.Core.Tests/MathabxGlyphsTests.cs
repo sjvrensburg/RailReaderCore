@@ -111,19 +111,53 @@ public class MathabxGlyphsTests
     }
 
     [Fact]
-    public void A_font_with_any_unrecognised_glyph_is_left_alone_entirely()
+    public void Repair_skips_a_glyph_that_is_not_a_placeholder_without_dropping_its_font()
     {
-        // Font R maps "=" correctly through its own ToUnicode; its "+" must not be read as the
-        // T1 slot 0x2B. Font S is placeholder text throughout and is repaired.
-        var text = "+≤=“p".ToCharArray();
+        // The backend has already judged the font to map by glyph name (#231); an odd character in
+        // it no longer switches the repair off for the rest of its glyphs.
+        var text = "\u201C\0p".ToCharArray();
         var repair = new MathabxTextRepair();
-        repair.Add(Family.A, "TeX-matha10", 0, 1);
-        repair.Add(Family.A, "TeX-matha10", 1, 1);
-        repair.Add(Family.A, "TeX-matha10", 2, 1);
-        repair.Add(Family.A, "TeX-matha7", 3, 1);
-        repair.Add(Family.A, "TeX-matha7", 4, 1);
+        repair.Add(Family.A, 0, 1);
+        repair.Add(Family.A, 1, 1);
+        repair.Add(Family.A, 2, 1);
         repair.Apply(text);
-        Assert.Equal("+≤==(", new string(text));
+        Assert.Equal("=\0(", new string(text));
+    }
+
+    [Fact]
+    public void MapsToSymbols_is_false_for_name_derived_mappings()
+    {
+        // No ToUnicode: each slot's T1 glyph name (0x1B is the ff ligature); a subset's missing
+        // codes fall back to a standard encoding (0x80 reads as the euro sign) and prove nothing.
+        string? NoToUnicode(int code) => code switch
+        {
+            0x00 => "`", 0x10 => "\u201C", 0x1B => "\uFB00", 0x70 => "p", 0x80 => "\u20AC", _ => null,
+        };
+        Assert.False(MathabxGlyphs.MapsToSymbols(Family.A, NoToUnicode));
+        // pdfTeX's name-derived ToUnicode spells the ligature out.
+        Assert.False(MathabxGlyphs.MapsToSymbols(Family.A, c => c == 0x1B ? "ff" : NoToUnicode(c)));
+        // matha 0x7C draws | and is named bar: its own placeholder, so it proves nothing either.
+        Assert.False(MathabxGlyphs.MapsToSymbols(Family.A, c => c == 0x7C ? "|" : null));
+    }
+
+    [Fact]
+    public void MapsToSymbols_is_true_once_any_slot_maps_to_what_it_draws()
+    {
+        // A real ToUnicode: 0x10 is "=", which is the placeholder of 0x3D, not of 0x10.
+        Assert.True(MathabxGlyphs.MapsToSymbols(Family.A, c => c == 0x10 ? "=" : null));
+        Assert.False(MathabxGlyphs.MapsToSymbols(Family.None, _ => "="));
+    }
+
+    [Fact]
+    public void SlotsDrawing_names_the_slots_to_probe_for_a_symbol()
+    {
+        // matha draws "=" at 0x10, whose placeholder is U+201C.
+        Assert.Contains(((byte)0x10, '\u201C'), MathabxGlyphs.SlotsDrawing(Family.A, "="));
+        // slot 0 ("+") is left out: PDFium's reverse lookup returns 0 for "not found"
+        Assert.Empty(MathabxGlyphs.SlotsDrawing(Family.A, "+"));
+        // a symbol no slot draws, and anything longer than one character
+        Assert.Empty(MathabxGlyphs.SlotsDrawing(Family.A, "a"));
+        Assert.Empty(MathabxGlyphs.SlotsDrawing(Family.A, "=="));
     }
 }
 
@@ -155,6 +189,32 @@ public class PdfiumMathabxTests
         // 0xB0-0xBF: text and display forms of the large operators.
         Assert.Equal("∑∏∐∫∬∭∮∯∑∏∐∫∬∭∮∯", lines[11]);
     }
+
+    internal static string Fixture(string name) =>
+        Path.Combine(AppContext.BaseDirectory, "fixtures", "mathabx", name);
+
+    internal static string Squeeze(string text) =>
+        System.Text.RegularExpressions.Regex.Replace(text, @"\s+", "");
+
+    [Fact]
+    public void A_font_with_a_real_ToUnicode_is_left_alone()
+    {
+        // #231: page 1 draws only + = ( ), all of which are also T1 placeholders, so no glyph on
+        // the page gives the real ToUnicode away; the glyph-path probe has to.
+        var bytes = File.ReadAllBytes(Fixture("mathabx-tounicode.pdf"));
+        var svc = new PdfTextService();
+        Assert.Equal("a+b=c(x)", Squeeze(svc.ExtractPageText(bytes, 0).Text));
+        Assert.Equal("x∈y", Squeeze(svc.ExtractPageText(bytes, 1).Text));
+    }
+
+    [Fact]
+    public void A_name_derived_ToUnicode_is_still_repaired()
+    {
+        var bytes = File.ReadAllBytes(Fixture("mathabx-gentounicode.pdf"));
+        var svc = new PdfTextService();
+        Assert.Equal("a+b=c(x)", Squeeze(svc.ExtractPageText(bytes, 0).Text));
+        Assert.Equal("x∈y", Squeeze(svc.ExtractPageText(bytes, 1).Text));
+    }
 }
 
 /// <summary>PdfPig backend against the mathabx fixture (#230). Kept PDFium-free.</summary>
@@ -169,5 +229,16 @@ public class PdfPigMathabxTests
         // PdfPig reports the ligature slots as one character each, so no filler here.
         Assert.Contains("= ≡ ∼ ≈ ≃ ≅ ≍ ∣ ≠ ≢ ≁ ≉ ≄ ≇ ≭ ∤", page.Text);
         Assert.DoesNotContain("“", page.Text);
+    }
+
+    [Theory]
+    [InlineData("mathabx-tounicode.pdf")]     // real ToUnicode: left alone
+    [InlineData("mathabx-gentounicode.pdf")]  // name-derived ToUnicode: repaired
+    public void Both_kinds_of_ToUnicode_extract_as_the_symbols_drawn(string fixture)
+    {
+        var bytes = File.ReadAllBytes(PdfiumMathabxTests.Fixture(fixture));
+        var svc = new RailReader.Core.PdfPig.PdfTextService();
+        Assert.Equal("a+b=c(x)", PdfiumMathabxTests.Squeeze(svc.ExtractPageText(bytes, 0).Text));
+        Assert.Equal("x∈y", PdfiumMathabxTests.Squeeze(svc.ExtractPageText(bytes, 1).Text));
     }
 }

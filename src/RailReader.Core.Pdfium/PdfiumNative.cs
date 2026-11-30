@@ -397,6 +397,12 @@ internal static class PdfiumNative
     [DllImport(Lib)] internal static extern IntPtr FPDFTextObj_GetFont(IntPtr textObject);
     [DllImport(Lib)] internal static extern nuint FPDFFont_GetBaseFontName(IntPtr font,
         byte[]? buffer, nuint length);
+    // The outline of the glyph the font draws for a Unicode value: looked up through the font's
+    // ToUnicode map first, then its encoding (CPDF_SimpleFont::CharCodeFromUnicode). Owned by the
+    // font; null when neither finds it. glyph is a uint32 code point (16-bit wchar on Windows).
+    [DllImport(Lib)] internal static extern IntPtr FPDFFont_GetGlyphPath(IntPtr font, uint glyph, float fontSize);
+    [DllImport(Lib)] internal static extern int FPDFGlyphPath_CountGlyphSegments(IntPtr glyphPath);
+    [DllImport(Lib)] internal static extern IntPtr FPDFGlyphPath_GetGlyphPathSegment(IntPtr glyphPath, int index);
 
     [DllImport(Lib)] internal static extern void FPDFPage_InsertObject(IntPtr page, IntPtr pageObject);
     [DllImport(Lib)] internal static extern bool FPDFPage_RemoveObject(IntPtr page, IntPtr pageObject);

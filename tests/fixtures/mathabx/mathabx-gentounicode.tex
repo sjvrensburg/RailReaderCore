@@ -1,0 +1,17 @@
+% Fixture for issue #231: the same text as mathabx-tounicode.tex, but with the
+% ToUnicode pdfTeX derives from the font's (T1) glyph names, as arXiv papers
+% often carry: it maps "=" to U+201C and so on, so its text IS placeholder text
+% and must be repaired even though the font has a /ToUnicode.
+% Rebuild with pdflatex (TeX Live with mathabx): pdflatex mathabx-gentounicode.tex
+\pdfcompresslevel=9 \pdfobjcompresslevel=2
+\pdfgentounicode=1
+\input glyphtounicode
+\pdfmapfile{+mathabx.map}
+\documentclass{article}
+\pagestyle{empty}
+\font\fa=matha10
+\begin{document}
+a {\fa\char"00} b {\fa\char"10} c {\fa\char"70}x{\fa\char"71}
+\newpage
+x {\fa\char"50} y
+\end{document}

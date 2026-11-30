@@ -1,0 +1,23 @@
+% Fixture for issue #231: a TeX-matha10 font whose ToUnicode maps codes to the
+% symbols they draw (+ = ( ) and the element-of sign), so its text is real text,
+% not T1 placeholders, and must not be "repaired". Page 1 draws only symbols
+% whose T1 placeholders are themselves ASCII-looking (+ = ( )), the case a
+% per-page "any non-placeholder glyph?" check cannot see.
+% Rebuild with pdflatex (TeX Live with mathabx): pdflatex mathabx-tounicode.tex
+\pdfcompresslevel=9 \pdfobjcompresslevel=2
+\pdfgentounicode=1
+\input glyphtounicode
+\pdfglyphtounicode{tfm:matha10/grave}{002B}
+\pdfglyphtounicode{tfm:matha10/quotedblleft}{003D}
+\pdfglyphtounicode{tfm:matha10/p}{0028}
+\pdfglyphtounicode{tfm:matha10/q}{0029}
+\pdfglyphtounicode{tfm:matha10/P}{2208}
+\pdfmapfile{+mathabx.map}
+\documentclass{article}
+\pagestyle{empty}
+\font\fa=matha10
+\begin{document}
+a {\fa\char"00} b {\fa\char"10} c {\fa\char"70}x{\fa\char"71}
+\newpage
+x {\fa\char"50} y
+\end{document}
