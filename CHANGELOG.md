@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.95.0 — mathabx maths in the text layer (2026-11-30)
 
 - **mathabx maths now extracts as its symbols** (#230). The mathabx fonts (`TeX-matha`,
   `TeX-mathb`, `TeX-mathx`) are Type 1 with a built-in encoding that names every slot after the
