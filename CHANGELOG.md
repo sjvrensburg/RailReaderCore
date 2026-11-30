@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.97.0 — Markdown export reports failed VLM calls (2026-11-30)
 
 - **Markdown export no longer drops failed VLM calls silently** (#234). A bad or missing API key,
   an unknown model or an exhausted retry used to leave every block on its text-layer fallback
