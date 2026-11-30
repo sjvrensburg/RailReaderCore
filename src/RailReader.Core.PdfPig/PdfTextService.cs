@@ -4,6 +4,7 @@ using RailReader.Core.Services;
 using UglyToad.PdfPig;
 using UglyToad.PdfPig.Core;
 using UglyToad.PdfPig.Content;
+using UglyToad.PdfPig.PdfFonts;
 using UglyToad.PdfPig.DocumentLayoutAnalysis.WordExtractor;
 
 namespace RailReader.Core.PdfPig;
@@ -206,6 +207,9 @@ public sealed partial class PdfTextService : IPdfTextService
         // sb.Length just after the last mathabx glyph: slot 0x20 of each font (¬, ≬, the
         // text-size {) extracts as ' ', which must not pass for word-separating whitespace.
         int mathabxEnd = -1;
+        // Per font: does its text map codes by glyph name (no ToUnicode, or a name-derived one)?
+        // Only those fonts' text is placeholder text (#231).
+        Dictionary<IFont, bool>? byGlyphName = null;
 
         float prevWordRight = float.NaN;
         float prevWordTop = float.NaN;
@@ -291,7 +295,11 @@ public sealed partial class PdfTextService : IPdfTextService
                         lastFamily = MathabxGlyphs.FamilyOf(lastFont);
                     }
                     if (lastFamily != MathabxGlyphs.Family.None)
-                        (mathabx ??= new()).Add(lastFamily, lastFont!, sb.Length, value.Length);
+                    {
+                        var font = letter.GetFont();
+                        if (MapsByGlyphName(font, lastFamily, ref byGlyphName))
+                            (mathabx ??= new()).Add(lastFamily, (object?)font ?? lastFont!, sb.Length, value.Length);
+                    }
                     foreach (var ch in value)
                     {
                         int index = sb.Length;
@@ -317,6 +325,24 @@ public sealed partial class PdfTextService : IPdfTextService
             text = new string(chars);
         }
         return new PageText(text, boxes) { FromOcr = fromOcr };
+    }
+
+    private static bool MapsByGlyphName(IFont? font, MathabxGlyphs.Family family,
+        ref Dictionary<IFont, bool>? cache)
+    {
+        // No font to ask: assume the usual case (no ToUnicode), as PDFium does when its probe
+        // finds nothing, rather than silently dropping the #230 repair.
+        if (font is null) return true;
+        cache ??= new(ReferenceEqualityComparer.Instance);
+        if (!cache.TryGetValue(font, out bool byName))
+            cache[font] = byName = !MathabxGlyphs.MapsToSymbols(family, code =>
+            {
+                // MapsToSymbols asks about every slot, not only codes the page drew; a font
+                // that can't answer for one must not fail the whole page's text.
+                try { return font.TryGetUnicode(code, out var u) ? u : null; }
+                catch (Exception) { return null; }
+            });
+        return byName;
     }
 
     /// <summary>True when any letter sits inside an <see cref="OcrProvenance.MarkName"/> marked-content sequence.</summary>
