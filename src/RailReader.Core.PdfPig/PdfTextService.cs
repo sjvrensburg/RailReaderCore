@@ -203,6 +203,9 @@ public sealed partial class PdfTextService : IPdfTextService
         MathabxTextRepair? mathabx = null;
         string? lastFont = null;
         var lastFamily = MathabxGlyphs.Family.None;
+        // sb.Length just after the last mathabx glyph: slot 0x20 of each font (¬, ≬, the
+        // text-size {) extracts as ' ', which must not pass for word-separating whitespace.
+        int mathabxEnd = -1;
 
         float prevWordRight = float.NaN;
         float prevWordTop = float.NaN;
@@ -240,7 +243,10 @@ public sealed partial class PdfTextService : IPdfTextService
                 // there isn't whitespace already on either side.
                 char lastChar  = sb.Length > 0 ? sb[sb.Length - 1] : '\0';
                 char firstChar = word.Text.Length > 0 ? word.Text[0] : '\0';
-                bool boundaryAlreadyWhitespace = char.IsWhiteSpace(lastChar) || char.IsWhiteSpace(firstChar);
+                bool lastIsSpace  = char.IsWhiteSpace(lastChar) && sb.Length != mathabxEnd;
+                bool firstIsSpace = char.IsWhiteSpace(firstChar)
+                    && MathabxGlyphs.FamilyOf(word.Letters[0].FontName) == MathabxGlyphs.Family.None;
+                bool boundaryAlreadyWhitespace = lastIsSpace || firstIsSpace;
 
                 if (sameLine)
                 {
@@ -292,6 +298,7 @@ public sealed partial class PdfTextService : IPdfTextService
                         sb.Append(ch);
                         boxes.Add(new CharBox(index, left, top, right, bottom, angle));
                     }
+                    if (lastFamily != MathabxGlyphs.Family.None) mathabxEnd = sb.Length;
                 }
             }
 

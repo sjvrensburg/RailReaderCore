@@ -30,7 +30,10 @@ public sealed partial class PdfTextService
                 if (!fonts.TryGetValue(font, out var f))
                 {
                     string? baseName = ReadFontBaseName(font);
-                    fonts[font] = f = (MathabxGlyphs.FamilyOf(baseName), baseName);
+                    // PDFium strips the subset tag, so two embedded subsets (a figure's own
+                    // TeX-matha10 beside the text's) share a base name: key by the handle too,
+                    // or one font's real ToUnicode would exempt the other.
+                    fonts[font] = f = (MathabxGlyphs.FamilyOf(baseName), $"{baseName}@{font:x}");
                 }
                 (family, name) = f;
             }

@@ -136,11 +136,10 @@ internal sealed class MathabxTextRepair
 {
     private readonly List<(MathabxGlyphs.Family Family, string Font, int Start, int Length)> _glyphs = [];
 
-    internal bool IsEmpty => _glyphs.Count == 0;
-
     /// <summary>
     /// Records that characters [<paramref name="start"/>, +<paramref name="length"/>) of the page
-    /// text are one glyph of font <paramref name="font"/> (its base name).
+    /// text are one glyph of font <paramref name="font"/>: any string that tells the page's fonts
+    /// apart (the base name with its subset tag, or with the backend's font handle).
     /// </summary>
     internal void Add(MathabxGlyphs.Family family, string font, int start, int length) =>
         _glyphs.Add((family, font, start, length));

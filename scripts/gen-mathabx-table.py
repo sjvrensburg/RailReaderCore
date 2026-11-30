@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate src/RailReader.Core/Services/MathabxGlyphs.Table.g.cs (issue #230).
+r"""Generate src/RailReader.Core/Services/MathabxGlyphs.Table.g.cs (issue #230).
 
 The mathabx fonts (TeX-matha, TeX-mathb, TeX-mathx) are Type 1 fonts whose
 built-in encoding names every slot after the T1 (Cork) character at that
@@ -241,7 +241,10 @@ def main():
 
 def cs(s):
     if s is None: return 'null'
-    return '"' + ''.join(ch if 0x20 <= ord(ch) < 0x7f and ch not in '"\\' else f'\\u{ord(ch):04X}' for ch in s) + '"'
+    # C#'s \u takes exactly four hex digits; a code point beyond the BMP needs \U.
+    return '"' + ''.join(ch if 0x20 <= ord(ch) < 0x7f and ch not in '"\\'
+                         else f'\\u{ord(ch):04X}' if ord(ch) <= 0xFFFF else f'\\U{ord(ch):08X}'
+                         for ch in s) + '"'
 
 
 def comment(s):
