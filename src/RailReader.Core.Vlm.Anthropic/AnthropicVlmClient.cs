@@ -93,7 +93,7 @@ public sealed class AnthropicVlmClient : IVlmService
         CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(endpoint.Model))
-            return new VlmService.VlmResult(null, "VLM model not configured — check Settings");
+            return new VlmService.VlmResult(null, "VLM model not configured — check Settings") { Fatal = true };
         // One trimmed id for every path: a stray space in the setting must not make one path 404.
         string model = endpoint.Model.Trim();
 
@@ -135,9 +135,34 @@ public sealed class AnthropicVlmClient : IVlmService
         }
         catch (Exception ex)
         {
-            return new VlmService.VlmResult(null, DescribeError(ex, forTest: false));
+            return new VlmService.VlmResult(null, DescribeError(ex, forTest: false))
+            {
+                Fatal = IsFatal(ex),
+                Unreachable = IsUnreachable(ex),
+            };
         }
     }
+
+    /// <summary>
+    /// Whether every further request would fail the same way: an auth/permission rejection, an
+    /// unknown model (404) or a malformed or unsupported endpoint URL. See <see cref="VlmService.VlmResult.Fatal"/>.
+    /// </summary>
+    internal static bool IsFatal(Exception ex) => ex switch
+    {
+        AnthropicApiException { StatusCode: HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden
+            or HttpStatusCode.NotFound } => true,
+        // A URL with no or an unsupported scheme ("localhost:8080" parses with scheme "localhost"):
+        // HttpClient rejects it the same way every time.
+        UriFormatException or NotSupportedException => true,
+        _ => false,
+    };
+
+    /// <summary>
+    /// Whether no HTTP response came back: a connection failure or a timed-out attempt, after the
+    /// transport's retries. See <see cref="VlmService.VlmResult.Unreachable"/>.
+    /// </summary>
+    internal static bool IsUnreachable(Exception ex) =>
+        ex is HttpRequestException or TimeoutException or TaskCanceledException;
 
     public async Task<string?> TestConnectionAsync(VlmEndpointConfig endpoint, CancellationToken ct = default)
     {

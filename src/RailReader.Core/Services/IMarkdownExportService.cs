@@ -2,7 +2,37 @@ using RailReader.Core.Models;
 
 namespace RailReader.Core.Services;
 
-public record ExportProgress(int CurrentPage, int TotalPages, string Status);
+/// <summary>
+/// Export progress. The VLM counters are running totals for the whole export so far; the final
+/// report (status "Complete") carries the totals, so a host can warn or exit non-zero when VLM
+/// transcription failed and blocks fell back to their text-layer content (#234).
+/// </summary>
+public record ExportProgress(int CurrentPage, int TotalPages, string Status)
+{
+    /// <summary>VLM requests sent (one per block routed to the VLM).</summary>
+    public int VlmBlocksAttempted { get; init; }
+
+    /// <summary>
+    /// Blocks routed to the VLM that came back with no transcription — an error reply, or a crop
+    /// that could not be rendered — and so fell back to their text-layer content.
+    /// </summary>
+    public int VlmBlocksFailed { get; init; }
+
+    /// <summary>
+    /// Blocks never sent because an earlier failure was fatal (see <see cref="VlmFatalError"/>);
+    /// they fell back to their text-layer content too.
+    /// </summary>
+    public int VlmBlocksSkipped { get; init; }
+
+    /// <summary>
+    /// The error that stopped VLM transcription for the rest of the export (a bad API key, an
+    /// unknown model, …; see <see cref="VlmService.VlmResult.Fatal"/>), or null if none did.
+    /// </summary>
+    public string? VlmFatalError { get; init; }
+
+    /// <summary>Whether any block routed to the VLM fell back to its text-layer content.</summary>
+    public bool HasVlmFailures => VlmBlocksFailed > 0 || VlmBlocksSkipped > 0;
+}
 
 public record MarkdownExportOptions
 {

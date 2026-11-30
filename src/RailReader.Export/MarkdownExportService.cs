@@ -124,6 +124,9 @@ public sealed class MarkdownExportService : IMarkdownExportService
         // One text service for the whole document — reused across pages.
         var textService = new PdfTextService();
 
+        // VLM outcomes across the whole export, reported through progress (#234).
+        var vlmTally = new VlmTally();
+
         bool firstPage = true;
 
         for (int pi = 0; pi < pages!.Count; pi++)
@@ -131,8 +134,8 @@ public sealed class MarkdownExportService : IMarkdownExportService
             ct.ThrowIfCancellationRequested();
 
             int pageIdx = pages[pi];
-            progress?.Report(new ExportProgress(pi + 1, pages.Count,
-                $"Processing page {pageIdx + 1}"));
+            progress?.Report(vlmTally.Stamp(new ExportProgress(pi + 1, pages.Count,
+                $"Processing page {pageIdx + 1}")));
 
             string pageMd;
 
@@ -145,7 +148,7 @@ public sealed class MarkdownExportService : IMarkdownExportService
                     ? await ExportPageWithLayout(
                         pdfService, pageIdx, analyzer, textService, pageEntries,
                         vlmAvailable ? vlmEndpoint : null, options,
-                        annotationFile, ct)
+                        annotationFile, vlmTally, ct)
                     : ExportPagePlainText(
                         pdfService, pageIdx, textService, pageEntries, annotationFile, options);
             }
@@ -170,7 +173,16 @@ public sealed class MarkdownExportService : IMarkdownExportService
         }
 
         await output.FlushAsync(ct);
-        progress?.Report(new ExportProgress(pages.Count, pages.Count, "Complete"));
+
+        if (vlmTally.HasFailures)
+        {
+            // Failed includes blocks whose crop could not be rendered, which were never sent, so
+            // it is not a fraction of Attempted.
+            _logger.Warn($"[Export] VLM transcription failed for {vlmTally.Failed + vlmTally.Skipped} "
+                + $"block(s) ({vlmTally.Attempted} request(s) sent, {vlmTally.Skipped} block(s) not sent); "
+                + "they fell back to their text-layer content");
+        }
+        progress?.Report(vlmTally.Stamp(new ExportProgress(pages.Count, pages.Count, "Complete")));
     }
 
     private async Task<string> ExportPageWithLayout(
@@ -182,6 +194,7 @@ public sealed class MarkdownExportService : IMarkdownExportService
         VlmEndpointConfig? vlmEndpoint,
         MarkdownExportOptions options,
         AnnotationFile? annotationFile,
+        VlmTally vlmTally,
         CancellationToken ct)
     {
         var (pageW, pageH) = pdf.GetPageSize(pageIdx);
@@ -209,7 +222,7 @@ public sealed class MarkdownExportService : IMarkdownExportService
         {
             await RunVlmForPage(
                 pdf, pageIdx, pageW, pageH, blocks,
-                vlmEndpoint, options, vlmResults, figurePaths, ct);
+                vlmEndpoint, options, vlmResults, figurePaths, vlmTally, ct);
         }
 
         var pageAnnotations = ExtractPageAnnotations(annotationFile, pageIdx, options);
@@ -273,6 +286,7 @@ public sealed class MarkdownExportService : IMarkdownExportService
         MarkdownExportOptions options,
         Dictionary<int, PageMarkdownBuilder.VlmBlockResult> vlmResults,
         Dictionary<int, string> figurePaths,
+        VlmTally tally,
         CancellationToken ct)
     {
         var vlmTargets = new List<(int Index, LayoutBlock Block, VlmService.BlockAction Action)>();
@@ -285,7 +299,21 @@ public sealed class MarkdownExportService : IMarkdownExportService
 
         if (vlmTargets.Count == 0) return;
 
-        IVlmService vlm = CreateVlmClient(vlmEndpoint.Provider);
+        // An earlier page hit a failure every request would repeat: don't send blocks the endpoint
+        // will refuse. Figure crops are still rendered when the caller wants the image files, so a
+        // fatal VLM error doesn't also drop the figures from later pages.
+        bool wantFigureFiles = options.IncludeFigureImages && options.FigureOutputDir != null;
+        if (tally.FatalError != null)
+        {
+            tally.AddSkipped(vlmTargets.Count);
+            if (!wantFigureFiles)
+                return;
+            vlmTargets = vlmTargets.Where(t => t.Action == VlmService.BlockAction.Description).ToList();
+            if (vlmTargets.Count == 0)
+                return;
+        }
+        bool sendToVlm = tally.FatalError == null;
+
         var bboxes = vlmTargets.Select(t => t.Block.BBox).ToList();
         List<byte[]?> pngs;
         try
@@ -296,7 +324,14 @@ public sealed class MarkdownExportService : IMarkdownExportService
         }
         catch (Exception ex)
         {
-            _logger.Debug($"[Export] Error rendering crops for page {pageIdx + 1}: {ex.Message}");
+            if (!sendToVlm)
+            {
+                _logger.Warn($"[Export] Page {pageIdx + 1}: could not render figure crops: {ex.Message}");
+                return;
+            }
+            _logger.Warn($"[Export] Page {pageIdx + 1}: could not render block crops for the VLM, "
+                + $"{vlmTargets.Count} block(s) fall back to text: {ex.Message}");
+            tally.AddFailed(vlmTargets.Count);
             return;
         }
 
@@ -317,36 +352,98 @@ public sealed class MarkdownExportService : IMarkdownExportService
             }
         }
 
-        using var gate = new SemaphoreSlim(options.VlmConcurrency);
-        var tasks = new List<Task>(vlmTargets.Count);
+        if (!sendToVlm)
+            return;
 
-        for (int i = 0; i < vlmTargets.Count; i++)
+        var requests = vlmTargets
+            .Select((t, i) => new VlmBlockRequest(t.Index, t.Block.Role, t.Action, pngs[i]))
+            .ToList();
+        await DescribeBlocksAsync(
+            CreateVlmClient(vlmEndpoint.Provider), requests, pageIdx, vlmEndpoint, options,
+            vlmResults, tally, _logger, ct);
+    }
+
+    /// <summary>One block to send to the VLM: its index on the page, role, action and crop.</summary>
+    internal readonly record struct VlmBlockRequest(
+        int Index, BlockRole Role, VlmService.BlockAction Action, byte[]? Png);
+
+    /// <summary>
+    /// Sends <paramref name="requests"/> to <paramref name="vlm"/> (at most
+    /// <see cref="MarkdownExportOptions.VlmConcurrency"/> at once) and records each answer in
+    /// <paramref name="vlmResults"/>. Every failure is logged at Warn and counted in
+    /// <paramref name="tally"/>; after a fatal one (<see cref="VlmService.VlmResult.Fatal"/>) the
+    /// blocks not yet sent are skipped, here and on every later page (#234).
+    /// </summary>
+    internal static async Task DescribeBlocksAsync(
+        IVlmService vlm,
+        IReadOnlyList<VlmBlockRequest> requests,
+        int pageIdx,
+        VlmEndpointConfig vlmEndpoint,
+        MarkdownExportOptions options,
+        Dictionary<int, PageMarkdownBuilder.VlmBlockResult> vlmResults,
+        VlmTally tally,
+        ILogger logger,
+        CancellationToken ct)
+    {
+        using var gate = new SemaphoreSlim(Math.Max(1, options.VlmConcurrency));
+        var tasks = new List<Task>(requests.Count);
+
+        foreach (var request in requests)
         {
-            var (idx, _, action) = vlmTargets[i];
-            var png = pngs[i];
-
             tasks.Add(Task.Run(async () =>
             {
                 await gate.WaitAsync(ct);
                 try
                 {
+                    // Checked after the wait: a request queued behind a fatal failure is not sent.
+                    if (tally.FatalError != null)
+                    {
+                        tally.AddSkipped(1);
+                        return;
+                    }
+
                     VlmService.VlmResult result;
-                    if (png == null)
+                    string? fatal = null;
+                    if (request.Png == null)
                     {
                         result = new VlmService.VlmResult(null, "Failed to render crop");
                     }
                     else
                     {
+                        tally.AddAttempted();
                         result = await vlm.DescribeBlockAsync(
-                            png, action, vlmEndpoint,
+                            request.Png, request.Action, vlmEndpoint,
                             options.VlmPromptStyle,
                             options.VlmStructuredOutput, ct);
+                        // Only a request that was sent says anything about the endpoint.
+                        fatal = result.Fatal ? result.Error : tally.RecordUnreachable(result);
+                    }
+
+                    if (result.Error != null && !ct.IsCancellationRequested)
+                    {
+                        string where = $"[Export] Page {pageIdx + 1}, block {request.Index} ({request.Role})";
+                        if (result.Text == null)
+                        {
+                            tally.AddFailed(1);
+                            logger.Warn($"{where}: VLM failed, using the text layer instead: {result.Error}");
+                        }
+                        else
+                        {
+                            // The raw reply is still used; only its structure was off.
+                            logger.Warn($"{where}: {result.Error}; using the raw VLM reply");
+                        }
+
+                        if (fatal != null && tally.TrySetFatal(fatal))
+                        {
+                            logger.Error($"[Export] Stopping VLM transcription for the rest of the export: "
+                                + $"{fatal}. Remaining blocks fall back to their text-layer content.");
+                        }
                     }
 
                     lock (vlmResults)
                     {
-                        vlmResults[idx] = new PageMarkdownBuilder.VlmBlockResult(
-                            idx, result.Text, result.Error);
+                        vlmResults[request.Index] = new PageMarkdownBuilder.VlmBlockResult(
+                            request.Index, result.Text, result.Error);
                     }
                 }
                 finally
@@ -357,6 +454,62 @@ public sealed class MarkdownExportService : IMarkdownExportService
         }
 
         await Task.WhenAll(tasks);
+    }
+
+    /// <summary>
+    /// Thread-safe running VLM counts for one export; see the matching
+    /// <see cref="ExportProgress"/> properties.
+    /// </summary>
+    internal sealed class VlmTally
+    {
+        /// <summary>
+        /// Unreachable failures in a row (<see cref="VlmService.VlmResult.Unreachable"/>) after which
+        /// the export treats the endpoint as down and stops sending.
+        /// </summary>
+        public const int MaxConsecutiveUnreachable = 3;
+
+        private int _attempted, _failed, _skipped, _unreachableRun;
+        private string? _fatalError;
+
+        public int Attempted => Volatile.Read(ref _attempted);
+        public int Failed => Volatile.Read(ref _failed);
+        public int Skipped => Volatile.Read(ref _skipped);
+        public string? FatalError => Volatile.Read(ref _fatalError);
+        public bool HasFailures => Failed > 0 || Skipped > 0;
+
+        public void AddAttempted() => Interlocked.Increment(ref _attempted);
+        public void AddFailed(int n) => Interlocked.Add(ref _failed, n);
+        public void AddSkipped(int n) => Interlocked.Add(ref _skipped, n);
+
+        /// <summary>
+        /// Tracks the run of consecutive <see cref="VlmService.VlmResult.Unreachable"/> results: any
+        /// other reply ends it. Returns the error to stop on once the run reaches
+        /// <see cref="MaxConsecutiveUnreachable"/>, else null.
+        /// </summary>
+        public string? RecordUnreachable(VlmService.VlmResult result)
+        {
+            if (!result.Unreachable)
+            {
+                Interlocked.Exchange(ref _unreachableRun, 0);
+                return null;
+            }
+            int run = Interlocked.Increment(ref _unreachableRun);
+            return run >= MaxConsecutiveUnreachable
+                ? $"{result.Error} ({run} failures in a row)"
+                : null;
+        }
+
+        /// <summary>Records the first fatal error; false if one was already recorded.</summary>
+        public bool TrySetFatal(string error) =>
+            Interlocked.CompareExchange(ref _fatalError, error, null) == null;
+
+        public ExportProgress Stamp(ExportProgress progress) => progress with
+        {
+            VlmBlocksAttempted = Attempted,
+            VlmBlocksFailed = Failed,
+            VlmBlocksSkipped = Skipped,
+            VlmFatalError = FatalError,
+        };
     }
 
     private static PageMarkdownBuilder.PageAnnotations? ExtractPageAnnotations(

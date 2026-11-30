@@ -24,10 +24,10 @@ public sealed class OpenAIVlmClient : IVlmService
         CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(endpoint.Endpoint))
-            return new VlmService.VlmResult(null, "VLM not configured — check Settings");
+            return new VlmService.VlmResult(null, "VLM not configured — check Settings") { Fatal = true };
 
         if (string.IsNullOrWhiteSpace(endpoint.Model))
-            return new VlmService.VlmResult(null, "VLM model not configured — check Settings");
+            return new VlmService.VlmResult(null, "VLM model not configured — check Settings") { Fatal = true };
 
         try
         {
@@ -74,23 +74,51 @@ public sealed class OpenAIVlmClient : IVlmService
         {
             return new VlmService.VlmResult(null, "Request cancelled");
         }
+        catch (Exception ex) when (FindConnectionFailure(ex) is { } http)
+        {
+            // The SDK retries a connection failure itself and then throws an AggregateException of
+            // ClientResultExceptions (status 0) wrapping the HttpRequestException, so this has to
+            // look inside rather than catch HttpRequestException.
+            return new VlmService.VlmResult(null, $"Cannot reach VLM endpoint: {http.Message}") { Unreachable = true };
+        }
         catch (ClientResultException ex) when (ex.Status == 401)
         {
-            return new VlmService.VlmResult(null, "Invalid API key");
+            return new VlmService.VlmResult(null, "Invalid API key") { Fatal = true };
         }
         catch (ClientResultException ex)
         {
-            return new VlmService.VlmResult(null, $"API error ({ex.Status}): {ex.Message}");
+            // 403 (key lacks access) and 404 (unknown model, or a typo in the endpoint's path) would
+            // fail every further request too.
+            return new VlmService.VlmResult(null, $"API error ({ex.Status}): {ex.Message}")
+            {
+                Fatal = ex.Status is 403 or 404,
+            };
         }
-        catch (HttpRequestException ex)
+        catch (UriFormatException ex)
         {
-            return new VlmService.VlmResult(null, $"Cannot reach VLM endpoint: {ex.Message}");
+            return new VlmService.VlmResult(null, $"Invalid VLM endpoint URL: {ex.Message}") { Fatal = true };
         }
         catch (Exception ex)
         {
             return new VlmService.VlmResult(null, $"VLM error: {ex.Message}");
         }
     }
+
+    /// <summary>
+    /// The <see cref="HttpRequestException"/> behind <paramref name="ex"/> when the request got no
+    /// HTTP response — directly, or wrapped by the SDK's retry loop (an
+    /// <see cref="AggregateException"/> of <see cref="ClientResultException"/>s with status 0) —
+    /// else null. A ClientResultException carrying a real status is an HTTP error, not this.
+    /// </summary>
+    internal static HttpRequestException? FindConnectionFailure(Exception ex) => ex switch
+    {
+        HttpRequestException http => http,
+        ClientResultException { Status: 0, InnerException: { } inner } => FindConnectionFailure(inner),
+        // Every attempt must have failed to connect: one that got an HTTP status is not this.
+        AggregateException agg => agg.InnerExceptions.Select(FindConnectionFailure).ToList() is var found
+            && found.Count > 0 && found.All(f => f != null) ? found[^1] : null,
+        _ => null,
+    };
 
     public async Task<string?> TestConnectionAsync(VlmEndpointConfig endpoint, CancellationToken ct = default)
     {

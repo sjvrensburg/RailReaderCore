@@ -167,6 +167,31 @@ public class AnthropicVlmClientTransportTests
         Assert.Empty(delays);
     }
 
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized, true)]
+    [InlineData(HttpStatusCode.Forbidden, true)]
+    [InlineData(HttpStatusCode.NotFound, true)]
+    [InlineData(HttpStatusCode.BadRequest, false)]
+    [InlineData(HttpStatusCode.TooManyRequests, false)]
+    [InlineData(HttpStatusCode.InternalServerError, false)]
+    public async Task Only_errors_every_request_would_repeat_are_fatal(HttpStatusCode status, bool fatal)
+    {
+        // #234: the export stops sending blocks after a fatal failure.
+        var (client, _, _) = Make(null, Error(status, "some_error", "bad thing"));
+        var result = await client.DescribeBlockAsync(Png, VlmService.BlockAction.LaTeX, Config());
+        Assert.Null(result.Text);
+        Assert.Equal(fatal, result.Fatal);
+    }
+
+    [Fact]
+    public void Connection_failures_and_timeouts_are_unreachable_not_fatal()
+    {
+        Assert.True(AnthropicVlmClient.IsUnreachable(new HttpRequestException("refused")));
+        Assert.True(AnthropicVlmClient.IsUnreachable(new TaskCanceledException()));
+        Assert.False(AnthropicVlmClient.IsFatal(new HttpRequestException("refused")));
+        Assert.False(AnthropicVlmClient.IsUnreachable(new InvalidOperationException()));
+    }
+
     [Fact]
     public async Task Transient_failures_are_retried_then_succeed()
     {
