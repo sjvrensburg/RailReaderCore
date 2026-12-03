@@ -20,12 +20,18 @@ horizontal extent straddles the page centre — i.e. spans both columns.
 ## Usage
 
 ```bash
-dotnet run --project tools/layout-probe -c Release -- <pdf> <modelPath> <heron|v3|pps> [page]
+dotnet run --project tools/layout-probe -c Release -- <pdf> <modelPath> <heron|v3|pps|v4> [page]
 ```
 
 - `heron` → `HeronLayoutAnalyzer` (default model; XY-Cut++ ordering)
 - `v3`    → `LayoutAnalyzer` / PP-DocLayoutV3 (model-supplied ordering)
 - `pps`   → `PPDocLayoutSLayoutAnalyzer`
+- `v4`    → `PPDocLayoutV4LayoutAnalyzer` (model-supplied ordering)
+
+Set `LAYOUTPROBE_DUMP=<dir>` to also write each page's analysis raster (`<n>.rgb`)
+and the analyzer's blocks (after reading order, before line post-processing) to
+`<dir>/blocks.jsonl` — the input `tools/v4-probe/compare_csharp.py` uses to check
+the V4 analyzer against upstream on identical rasters.
 
 Example:
 

@@ -9,6 +9,8 @@
 #   ./download-model.sh ppdoc       # PP-DocLayoutV3 FP32 (~125 MB)
 #   ./download-model.sh ppdoc-fp16  # PP-DocLayoutV3 FP16, for GPU/WebGPU (~68 MB)
 #   ./download-model.sh pps         # PP-DocLayout-S only (lightweight, ~4.7 MB)
+#   ./download-model.sh v4-int8     # PP-DocLayoutV4, backbone-only INT8 (~62 MB)
+#   ./download-model.sh v4          # PP-DocLayoutV4 FP32, also the GPU model (~136 MB)
 #   ./download-model.sh all         # all of the above
 set -e
 
@@ -116,6 +118,52 @@ download_ppdoc_fp16() {
     echo "Downloaded to $path ($(du -h "$path" | cut -f1))"
 }
 
+# Verifies a downloaded file against the SHA-256 in LayoutModelRegistry and
+# deletes it on a mismatch, so a truncated or substituted file never sits in
+# models/ under the canonical name.
+verify_sha256() {
+    local path="$1" expected="$2" actual
+    actual="$(sha256sum "$path" | cut -d' ' -f1)"
+    if [ "$actual" != "$expected" ]; then
+        echo "SHA-256 mismatch for $path: expected $expected, got $actual — removed." >&2
+        rm -f "$path"
+        exit 1
+    fi
+}
+
+download_v4_int8() {
+    # PP-DocLayoutV4 (PaddleOCR-VL-1.8's layout model; 25-class, quad boxes,
+    # model-supplied reading order), backbone-only static INT8: only the
+    # HGNetV2 Conv ops are quantized, the transformer and reading-order heads
+    # stay FP32. Exported from PaddlePaddle/PP-DocLayoutV4_safetensors and
+    # quantized for RailReader; see tools/v4-probe.
+    local path="$MODEL_DIR/PP-DocLayoutV4-int8.onnx"
+    if [ -f "$path" ]; then
+        echo "PP-DocLayoutV4 INT8 already exists at $path"
+        return
+    fi
+    local url="${V4_INT8_ONNX_URL:-https://huggingface.co/stefanj0/PP-DocLayoutV4-int8-onnx/resolve/main/PP-DocLayoutV4-int8.onnx}"
+    echo "Downloading PP-DocLayoutV4-int8.onnx (~62 MB)..."
+    curl -fL -o "$path" "$url"
+    verify_sha256 "$path" 6aba7c07184817d66abe2677ee0f59b67751a8da5ff9b41acc075f19719f9b07
+    echo "Downloaded to $path ($(du -h "$path" | cut -f1))"
+}
+
+download_v4() {
+    # PP-DocLayoutV4 FP32 — the GPU (WebGPU) model for this architecture, and
+    # the reference the INT8 export was validated against.
+    local path="$MODEL_DIR/PP-DocLayoutV4.onnx"
+    if [ -f "$path" ]; then
+        echo "PP-DocLayoutV4 already exists at $path"
+        return
+    fi
+    local url="${V4_ONNX_URL:-https://huggingface.co/stefanj0/PP-DocLayoutV4-ONNX/resolve/main/PP-DocLayoutV4.onnx}"
+    echo "Downloading PP-DocLayoutV4.onnx (~136 MB)..."
+    curl -fL -o "$path" "$url"
+    verify_sha256 "$path" 16474a93e29625c039920b2b07dee8ec5c1690fbde42b491582a45c664e2705b
+    echo "Downloaded to $path ($(du -h "$path" | cut -f1))"
+}
+
 case "$WHICH" in
     heron-int8|heronint8|int8|default)
         download_heron_int8
@@ -135,6 +183,12 @@ case "$WHICH" in
     heron-fp16|heronfp16)
         download_heron_fp16
         ;;
+    v4-int8|ppdoclayoutv4-int8)
+        download_v4_int8
+        ;;
+    v4|ppdoclayoutv4)
+        download_v4
+        ;;
     all)
         download_heron_int8
         download_ppdoc
@@ -142,6 +196,8 @@ case "$WHICH" in
         download_pps
         download_heron
         download_heron_fp16
+        download_v4_int8
+        download_v4
         ;;
     both)
         download_ppdoc
@@ -149,7 +205,7 @@ case "$WHICH" in
         ;;
     *)
         echo "Unknown model: $WHICH" >&2
-        echo "Usage: $0 [heron-int8|heron|heron-fp16|ppdoc|ppdoc-fp16|pps|all]" >&2
+        echo "Usage: $0 [heron-int8|heron|heron-fp16|ppdoc|ppdoc-fp16|pps|v4-int8|v4|all]" >&2
         exit 1
         ;;
 esac

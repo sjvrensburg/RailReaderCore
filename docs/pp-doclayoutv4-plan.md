@@ -1,7 +1,10 @@
 # Plan: PP-DocLayoutV4 as a layout-analysis model
 
-Status: **proposed** (2026-12-03). Feasibility established in `tools/v4-probe/`
-(see its README for every number quoted here). Nothing below is implemented.
+Status (2026-12-03): **phases 1–2 done** — models published (§5) and the Core
+analyzer, decoder, wiring and model-free tests landed on `feat/pp-doclayoutv4`.
+Phase 3 (validation) partly done: the C#-vs-upstream golden check passes on 88
+pages for both models (`tools/v4-probe/compare_csharp.py`); perf, GPU and the
+wider corpus remain. Feasibility numbers are in `tools/v4-probe/README.md`.
 
 ## 1. Goal and non-goals
 

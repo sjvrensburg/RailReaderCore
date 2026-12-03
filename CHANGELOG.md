@@ -1,5 +1,29 @@
 # Changelog
 
+## Unreleased
+
+- **PP-DocLayoutV4 layout analysis** — PaddleOCR-VL-1.8's layout model, as a fourth built-in
+  architecture. Opt-in: `LayoutModelRegistry.Default` is still Heron INT8. Additive only:
+  - `LayoutModelArchitecture.PPDocLayoutV4` (appended), `PPDocLayoutV4LayoutAnalyzer`,
+    `PPDocLayoutV4Roles` (PP-DocLayoutV3's 25-class table, unchanged ids), and arms in
+    `LayoutAnalyzerFactory`, `WebGpuAccelerator` and `LayoutModelRegistry.Resolve`.
+  - Two registry entries: `PPDocLayoutV4Int8` (`ppdoclayoutv4-int8`, 62 MB, the CPU choice) and
+    `PPDocLayoutV4` (`ppdoclayoutv4`, FP32, 136 MB, the GPU choice — no FP16 export, for the
+    TopK reason the V3/Heron FP16 descriptors document). Both are our own exports of
+    `PaddlePaddle/PP-DocLayoutV4_safetensors`, published as `stefanj0/PP-DocLayoutV4-ONNX` and
+    `stefanj0/PP-DocLayoutV4-int8-onnx` with SHA-256s; `download-model.sh v4-int8|v4` fetches
+    and verifies them.
+  - Reading order comes from the model (`ProvidesReadingOrder = true`, so `AnalysisWorker` picks
+    `ModelOrderResolver`), decoded outside the graph by a port of upstream's decoder.
+  - `LayoutBlock.Quad` comes from the model's regressed corners — no mask fitting.
+  - Hosts rasterise at 800 px longest edge as for V3; the analyzer stretches the page to 800×800
+    itself (V4 must not be letterboxed).
+  - Measured on academic PDFs (`tools/v4-probe/`): FP32 V4 takes ~0.74× V3's CPU time, INT8
+    ~0.4×; V4 finds 98 % of V3's blocks and orders them the same on 53 of 60 pages. On 88
+    pages the C# analyzer reproduces upstream's pipeline exactly (same blocks, same order).
+- `tools/layout-probe`, `rail-frame-probe` and `gpu-pipeline-probe` accept `v4`;
+  `layout-probe` can dump rasters and blocks (`LAYOUTPROBE_DUMP`).
+
 ## 0.97.0 — Markdown export reports failed VLM calls (2026-11-30)
 
 - **Markdown export no longer drops failed VLM calls silently** (#234). A bad or missing API key,

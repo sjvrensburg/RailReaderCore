@@ -16,6 +16,8 @@ public class LayoutModelRegistryTests
     [InlineData(LayoutModelArchitecture.Heron, AcceleratorPreference.Gpu, "heron")]
     [InlineData(LayoutModelArchitecture.PPDocLayoutV3, AcceleratorPreference.Cpu, "ppdoclayoutv3")]
     [InlineData(LayoutModelArchitecture.PPDocLayoutV3, AcceleratorPreference.Gpu, "ppdoclayoutv3")]
+    [InlineData(LayoutModelArchitecture.PPDocLayoutV4, AcceleratorPreference.Cpu, "ppdoclayoutv4-int8")]
+    [InlineData(LayoutModelArchitecture.PPDocLayoutV4, AcceleratorPreference.Gpu, "ppdoclayoutv4")]
     public void Resolve_PicksTheExpectedDescriptor(
         LayoutModelArchitecture architecture, AcceleratorPreference accelerator, string expectedId)
     {

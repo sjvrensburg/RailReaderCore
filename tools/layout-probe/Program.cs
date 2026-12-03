@@ -12,12 +12,16 @@ using RailReader.Renderer.Skia;
 // reading order -> BlockPostProcessor -> RailNav chunk build.
 //
 // Single-PDF (detailed dump):
-//   LayoutProbe <pdf>  <modelPath> <heron|v3|pps> [page=0]
+//   LayoutProbe <pdf>  <modelPath> <heron|v3|pps|v4> [page=0]
 // Corpus (one compact diffable summary line per page; for regression diffs):
-//   LayoutProbe <dir>  <modelPath> <heron|v3|pps>     (env LAYOUTPROBE_MAXPAGES, default 4)
+//   LayoutProbe <dir>  <modelPath> <heron|v3|pps|v4>     (env LAYOUTPROBE_MAXPAGES, default 4)
+// Either mode, with env LAYOUTPROBE_DUMP=<dir>: also writes each page's analysis raster
+// (<n>.rgb, HWC RGB bytes) and appends the analyzer's blocks — after reading order, before
+// line post-processing — to <dir>/blocks.jsonl, so an external reference (e.g.
+// tools/v4-probe/compare_csharp.py) can rerun upstream's pipeline on the identical raster.
 if (args.Length < 3)
 {
-    Console.Error.WriteLine("usage: LayoutProbe <pdf|dir> <modelPath> <heron|v3|pps> [page]");
+    Console.Error.WriteLine("usage: LayoutProbe <pdf|dir> <modelPath> <heron|v3|pps|v4> [page]");
     return 1;
 }
 
@@ -27,11 +31,16 @@ var arch = archArg switch
     "heron" => LayoutModelArchitecture.Heron,
     "v3" => LayoutModelArchitecture.PPDocLayoutV3,
     "pps" => LayoutModelArchitecture.PPDocLayoutS,
+    "v4" => LayoutModelArchitecture.PPDocLayoutV4,
     _ => throw new ArgumentException($"unknown arch '{archArg}'"),
 };
 var caps = LayoutAnalyzerFactory.CapabilitiesFor(arch);
 
 RailReaderLogging.Logger = NullLogger.Instance;
+string? dumpDir = Environment.GetEnvironmentVariable("LAYOUTPROBE_DUMP");
+if (dumpDir is not null) Directory.CreateDirectory(dumpDir);
+int dumpCount = 0;
+string currentPdf = "";
 var factory = new SkiaPdfServiceFactory();
 var textSvc = factory.CreatePdfTextService();
 using var analyzer = LayoutAnalyzerFactory.Create(arch, modelPath);
@@ -46,9 +55,28 @@ using var analyzer = LayoutAnalyzerFactory.Create(arch, modelPath);
     IReadingOrderResolver resolver = caps.ProvidesReadingOrder
         ? new ModelOrderResolver() : new XYCutPlusPlusResolver();
     resolver.AssignOrder(analysis.Blocks, pw, ph, pageText.CharBoxes);
+    if (dumpDir is not null) Dump(svc, page, rgb, pxW, pxH, pw, ph, analysis);
     float sx = pxW > 0 ? (float)(pw / pxW) : 1f, sy = pxH > 0 ? (float)(ph / pxH) : 1f;
     BlockPostProcessor.PostProcess(analysis.Blocks, rgb, pxW, pxH, sx, sy, pageText.CharBoxes);
     return (analysis, pw, ph);
+}
+
+void Dump(IPdfService svc, int page, byte[] rgb, int pxW, int pxH, double pw, double ph, PageAnalysis analysis)
+{
+    string rgbName = $"{dumpCount++:D4}.rgb";
+    File.WriteAllBytes(Path.Combine(dumpDir!, rgbName), rgb);
+    var record = new
+    {
+        pdf = currentPdf, page, pxW, pxH, pw, ph, rgb = rgbName,
+        blocks = analysis.Blocks.Select(b => new
+        {
+            cls = b.ClassId, conf = b.Confidence, order = b.Order,
+            box = new[] { b.BBox.X, b.BBox.Y, b.BBox.X + b.BBox.W, b.BBox.Y + b.BBox.H },
+            quad = b.Quad is { } q ? q.ToArray().SelectMany(p => new[] { p.X, p.Y }).ToArray() : null,
+        }),
+    };
+    File.AppendAllText(Path.Combine(dumpDir!, "blocks.jsonl"),
+        System.Text.Json.JsonSerializer.Serialize(record) + "\n");
 }
 
 // Reconstruct chunk membership (page-block indices) via RailNav, as the runtime builds it.
@@ -74,6 +102,7 @@ if (Directory.Exists(target))
     foreach (var pdfPath in pdfs)
     {
         string rel = Path.GetRelativePath(target, pdfPath);
+        currentPdf = rel;
         IPdfService svc;
         try { svc = factory.CreatePdfService(pdfPath); }
         catch (Exception ex) { Console.Error.WriteLine($"OPEN FAIL {rel}: {ex.Message}"); continue; }
@@ -109,6 +138,7 @@ if (Directory.Exists(target))
 
 // ---- single-PDF detailed dump ----
 int page = args.Length > 3 && int.TryParse(args[3], out var pg) ? pg : 0;
+currentPdf = Path.GetFileName(target);
 var svc1 = factory.CreatePdfService(target);
 var (an, pw1, _) = Analyze(svc1, page);
 var blocks = an.Blocks;

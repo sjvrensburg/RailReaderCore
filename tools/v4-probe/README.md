@@ -29,6 +29,7 @@ unlike V3 — quantizes to INT8.
 | `warp_params` roll | quadrant correct at 90°; under-estimates small residuals (0.87× at 10°) | `skew.py` |
 | Backbone-only (Conv, per-channel) static INT8 | 62 MB, **1.86×** over V4 FP32; recall 0.990 / precision 0.988; order identical 40/40; 3/40 pages < 90 % recall | `quant_v4.py` |
 | .NET ORT 1.32 load + run | FP32 and INT8 load; scores bit-identical to Python ORT | `dotnet-check/` |
+| C# `PPDocLayoutV4LayoutAnalyzer` vs upstream pipeline, identical rasters, 88 pages | FP32 and INT8: same blocks and same reading order on 88/88 pages; min IoU 0.99997, max conf diff 1.2e-7 | `compare_csharp.py` |
 
 Absolute ms/page in the scripts' output were taken on a loaded box — trust the
 paired ratios only (see `reference-perf-measurement-caveats`).
@@ -74,6 +75,17 @@ $PY quant_v4.py out/v4_ts.onnx hf/v4 $PDFS out         # -> out/v4_int8_conv.onn
 # .NET ORT check (dumps one page's input + Python reference logits first)
 $PY dump_input.py $PDFS/MOMENT.pdf 3 out/in.f32 out/v4_ts.onnx out/ref_fp32.f32
 dotnet run -c Release --project dotnet-check -- out/v4_ts.onnx out/in.f32 out/ref_fp32.f32
+
+# Published models (needs `hf auth login`)
+$PY hf_publish.py out/PP-DocLayoutV4.onnx out/PP-DocLayoutV4-int8.onnx
+
+# Golden fixtures for D2RoDecoderTests (expected ranks from upstream's own decoder)
+$PY gen_order_fixtures.py ../../models/PP-DocLayoutV4.onnx hf/v4 $PDFS ../../tests/fixtures/d2ro/d2ro_cases.json
+
+# C# analyzer vs upstream on the same rasters (layout-probe dumps what the analyzer saw)
+LAYOUTPROBE_DUMP=$PWD/out/v4dump LAYOUTPROBE_MAXPAGES=2 dotnet run -c Release \
+  --project ../layout-probe -- $PDFS ../../models/PP-DocLayoutV4.onnx v4 > /dev/null
+$PY compare_csharp.py out/v4dump ../../models/PP-DocLayoutV4.onnx hf/v4
 ```
 
 Page sampling is seeded (`parity.sample_pages`), so page indices passed to
