@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+- **Markdown export picks its layout model** — `MarkdownExportOptions.LayoutArchitecture`
+  (`LayoutModelArchitecture?`, additive). Null, the default, picks the first model on disk in the
+  order PP-DocLayoutV4 → PP-DocLayoutV3 → Docling Heron → PP-DocLayout-S. A named
+  architecture is tried first, and if its model is missing the export warns and goes on in that
+  order. `MarkdownExportService` logs the model it chose.
+  - **Behaviour change for callers that set nothing:** export used to look for V3 only. It now
+    uses V4 when V4 is installed, and still V3 when only V3 is.
+  - **Fix:** an install with only Heron (what railreader2's packages ship) used to export with no
+    layout analysis at all. It now exports with Heron.
+  - A model whose only file on disk is its GPU file (V4's or Heron's FP32) runs that file on the
+    CPU.
+  - With `Accelerator = Gpu`, each model's GPU file is tried before its CPU file, and the hook is
+    only installed once that file is found.
+
 ## 0.98.0 — PP-DocLayoutV4 layout analysis (2026-12-03)
 
 - **PP-DocLayoutV4 layout analysis** — PaddleOCR-VL-1.8's layout model, as a fourth built-in

@@ -61,6 +61,15 @@ public record MarkdownExportOptions
     public AcceleratorPreference Accelerator { get; init; } = AcceleratorPreference.Cpu;
 
     /// <summary>
+    /// Which layout model to export with. Null (the default) picks automatically: the first of
+    /// PP-DocLayoutV4, PP-DocLayoutV3, Docling Heron and PP-DocLayout-S whose model is on disk —
+    /// the models that supply their own reading order first. A named architecture is tried first;
+    /// if its model is not on disk the export warns and continues with the automatic order rather
+    /// than without layout. <c>MarkdownExportService</c> logs the model it chose.
+    /// </summary>
+    public LayoutModelArchitecture? LayoutArchitecture { get; init; }
+
+    /// <summary>
     /// Optional colour-category names keyed by hex colour (e.g. <c>#FFFF00</c> →
     /// "Definition"), shown alongside an annotation's colour in the exported Markdown.
     /// Keys and annotation colours are both compared after <see cref="ColourKey.Normalise"/>;

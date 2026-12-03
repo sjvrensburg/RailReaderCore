@@ -7,6 +7,10 @@ results in `tools/v4-probe/README.md` (phase 3 table) and summarised in §12.
 Phase 4 done: **released as Core 0.98.0** (PR #235). Default decision taken:
 Heron INT8 stays the default; V4 replaces V3 as the model-order choice in
 railreader2 and in export — phase 5, planned in §9.
+Phase 5a done: railreader2 PR #318 (branch `feat/pp-doclayoutv4`, against Core
+0.98.0). Phase 5b's Core half done on `feat/export-layout-v4`
+(`MarkdownExportOptions.LayoutArchitecture`, automatic V4 → V3 → Heron → PP-S).
+It is unreleased, and railreader2 bumps to it after a release.
 
 ## 1. Goal and non-goals
 

@@ -97,7 +97,7 @@ RailReaderCore.slnx
 ├── src/RailReader.Core.Ocr.RapidOcr/ ← IOcrService impl (RapidOcrNet / PaddleOCR PP-OCR ONNX) for pages with no text layer
 ├── src/RailReader.Renderer.Skia/    ← SkiaSharp rasterisation + IPdfServiceFactory (PDFium-backed)
 ├── src/RailReader.Renderer.PdfPigSkia/ ← PDFium-free IPdfService/IPdfServiceFactory (Core.PdfPig + PdfPig.Rendering.Skia; serialised by `PdfPigGate`)
-├── src/RailReader.Export/           ← PDF→Markdown pipeline (`MarkdownExportService`, `LayoutAnalysisPipeline`, heading-level heuristics, per-block VLM transcription)
+├── src/RailReader.Export/           ← PDF→Markdown pipeline (`MarkdownExportService`, `LayoutAnalysisPipeline`, heading-level heuristics, per-block VLM transcription). Layout model: `MarkdownExportOptions.LayoutArchitecture`, or automatically the first on disk of V4 → V3 → Heron → PP-S
 └── tests/RailReader.Core.Tests/     ← xUnit headless tests
 ```
 
