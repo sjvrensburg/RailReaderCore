@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.98.0 — PP-DocLayoutV4 layout analysis (2026-12-03)
 
 - **PP-DocLayoutV4 layout analysis** — PaddleOCR-VL-1.8's layout model, as a fourth built-in
   architecture. Opt-in: `LayoutModelRegistry.Default` is still Heron INT8. Additive only:
