@@ -4,7 +4,9 @@ Status (2026-12-03): **phases 1–2 done** — models published (§5) and the Co
 analyzer, decoder, wiring and model-free tests landed on `feat/pp-doclayoutv4`.
 **Phase 3 (validation) done** the same day — every §6 model-dependent check ran;
 results in `tools/v4-probe/README.md` (phase 3 table) and summarised in §12.
-Release (phase 4) and the default-model decision (§8) wait on the user.
+Phase 4 done: **released as Core 0.98.0** (PR #235). Default decision taken:
+Heron INT8 stays the default; V4 replaces V3 as the model-order choice in
+railreader2 and in export — phase 5, planned in §9.
 
 ## 1. Goal and non-goals
 
@@ -211,15 +213,110 @@ in v1 — no consumer yet.
   switch; decide together with the default.
 - **Retire `LayoutAnalyzer`'s V3-only letterbox path?** No — V3 stays.
 
-## 9. railreader2 follow-up (separate repo, after a Core release)
+## 9. Phase 5 — V4 in railreader2, V4 for Markdown export
 
-- `BuiltinAnalyzer.PpDocLayoutV4` + `CustomLayoutModelLoader.ResolveBuiltin`
-  arm (INT8 locate, fall back to V3 like the others).
-- `TryResolveGpu` / `CanConfigShapeUseGpu`: allow V4.
-- `LayoutModelDownloader` + Settings → Models: offer the two files.
-- `IsLayoutFp32V3OnCpu` advisory: suggest V4-INT8 as well as Heron.
-- Test against a local pack + NuGet.config override (railreader2 consumes
-  NuGet, not project refs).
+Decided 2026-12-03 (after §12): **Heron INT8 stays the default.** V4 *replaces V3
+as the recommended "model reading order" choice*; V3 stays selectable for a
+release or two (V4 has no field use yet, and V3 keeps screenshots whole). Markdown
+export moves from V3 to V4.
+
+Two pieces, in order. 5a ships against Core 0.98.0 (already released) with no
+Core change. 5b is a small additive Core change plus a railreader2 pin bump.
+
+### 9.1 Facts the plan rests on (railreader2 `main`, 2026-12-03)
+
+- Release packages bundle **only Heron INT8** (`release.yml` `MODEL_NAME`).
+  V3 is *not* bundled: the `BuiltinAnalyzer.PpDocLayoutV3` doc ("Bundled with
+  all release packages as a fallback") and the Settings label
+  "PP-DocLayoutV3 (bundled)" are stale, and `ResolveBuiltin`'s final fallback
+  to V3 finds nothing on a stock install, so a missing Heron/PP-S drops to
+  layout-less mode instead of to a model that is present.
+- `MarkdownExportService.BuildAnalyzer` (Core) hard-codes V3 and returns null
+  when the file is absent, so **CLI export on a stock install runs with no
+  layout model at all**. That is a bug today, separately from V4.
+- The model choice lives in `custom_layout_model.json`
+  (`CustomLayoutModelConfig.BuiltinAnalyzer`, string-serialised) and is read by
+  two independent enums: the GUI's `BuiltinAnalyzer` and the CLI's mirror
+  `LayoutModelChoice.Builtin`. Unknown values make the CLI silently fall back
+  to Heron (its `catch` returns Heron), so **both enums must gain the member
+  together**.
+
+### 9.2 Phase 5a — railreader2 (against Core 0.98.0)
+
+1. **Pin** every `RailReader.*` PackageReference to `0.98.0`, only after the
+   nuget.org flat-container index lists it.
+2. **Enum**: `BuiltinAnalyzer.PpDocLayoutV4 = 3` (GUI) and
+   `LayoutModelChoice.Builtin.PpDocLayoutV4 = 3` (CLI). Fix the stale V3 doc.
+3. **Resolution** (`CustomLayoutModelLoader.ResolveBuiltin`): a V4 arm that
+   tries GPU (`TryResolveGpu`), then locates `PP-DocLayoutV4-int8.onnx`, and
+   then the FP32 file as a CPU fallback (a user who downloaded only the GPU
+   model still gets V4). Generalise the fallback chain at the same time: a
+   missing chosen model falls back to the **first model actually on disk**,
+   in the order bundled Heron INT8 → V4-INT8 → V3, with one warning naming
+   both, instead of always to V3.
+4. **GPU**: `TryResolveGpu` and `CanConfigShapeUseGpu` admit V4;
+   `LayoutModelDownloader.GpuDescriptorFor(PpDocLayoutV4)` returns
+   `LayoutModelRegistry.PPDocLayoutV4` (FP32, 136 MB — a separate download,
+   like Heron's; never FP16).
+5. **Download**: `LayoutModelDownloader.DescriptorFor(PpDocLayoutV4)` returns
+   `PPDocLayoutV4Int8`. The existing downloader already verifies `Sha256`.
+6. **Settings → Layout model**: order the dropdown Heron (default) · V4
+   ("PP-DocLayoutV4 — model reading order, recommended") · PP-S · V3 ("legacy").
+   Status text for V4 as for Heron/PP-S. One sentence in the description:
+   V4 splits UI screenshots into their widgets; choose Heron or V3 for
+   manuals and how-to documents.
+7. **V3 users' migration prompt**: replace the `IsLayoutFp32V3OnCpu` advisory
+   (today: "Switch to Heron (INT8)") with one that offers **V4** first — it
+   keeps model reading order, which is why someone chose V3 — and Heron
+   second. The button downloads V4-INT8 if missing, sets the choice and asks
+   for a restart. A one-time startup toast for users whose saved choice is V3,
+   dismissable for good (a new flag in `custom_layout_model.json`). Never
+   switch silently: it costs a 62 MB download and changes rail stops
+   slightly (finer multi-panel figures).
+8. **CLI**: `Shared.CreateAnalyzer` gets the V4 arm and the same
+   first-on-disk fallback; `LayoutModelChoice.FindV4ModelPath()` probes the
+   INT8 then FP32 file.
+9. **`scripts/download-model.sh`**: `v4` (INT8) and `v4-gpu` (FP32) targets
+   with SHA-256 checks, mirroring Core's script.
+10. **Docs**: `docs/pp-doclayoutv4.md` (what it is, when to pick it over Heron,
+    the screenshot caveat, GPU), plus the README model table.
+
+Verification: build and test against a local `0.98.0` pack is already done
+(570/570); 5a adds a manual pass in the GUI — choose V4 with and without the
+file, GPU on and off, the V3 prompt (accept and dismiss), CLI `structure` /
+`export` honouring the choice — plus loader unit tests if a GUI-free test
+project can host them (today only `RailReader.Export.Tests` exists).
+
+### 9.3 Phase 5b — Markdown export on V4 (Core, then railreader2)
+
+Core change (minor, additive):
+
+- `MarkdownExportOptions.LayoutArchitecture` (`LayoutModelArchitecture?`,
+  default null = automatic).
+- `BuildAnalyzer` with an explicit architecture: as today, but for that
+  architecture. Automatic: the first of **V4 → V3 → Heron** whose model is on
+  disk (`Resolve` for the accelerator, then `LayoutModelLocator`), logging
+  the choice, so a stock install (Heron only) exports *with* layout instead
+  of without. Existing callers that set nothing get V4 when it is installed
+  and otherwise what they had, which fixes the null-analyzer case above.
+- Tests: the selection order with stubbed file presence, if `LayoutModelLocator`
+  allows (it probes fixed directories; may need a probe-path seam), otherwise a
+  pure function `PickExportArchitecture(Func<descriptor, bool> exists, …)`.
+- CHANGELOG: export prefers V4, and no longer runs without a layout model when
+  only Heron is installed.
+
+railreader2: bump to the release containing 5b. The CLI `export` command
+inherits the order; optionally pass the user's choice through as
+`LayoutArchitecture` when it is V4/V3 (a user who picked Heron for screenshots
+still gets V4 for export unless they say otherwise — `--layout-model` flag,
+optional). railmark inherits 5b on its own next upgrade; **do not change or
+release railmark** (its team owns it).
+
+### 9.4 Out of scope
+
+- Making V4 the default (decided against for now).
+- The box-only order model distilled from V4 (shelved 2026-12-03).
+- `warp_params` consumers (§7).
 
 ## 10. Phases
 
@@ -230,7 +327,8 @@ in v1 — no consumer yet.
    additive: new enum member, analyzer, registry entries).
 3. **Validation** (§6 model-dependent). Gate for release.
 4. **Release** — on explicit instruction only.
-5. **railreader2** (§9).
+5. **railreader2** (§9): 5a against Core 0.98.0; 5b = Core export change,
+   then a railreader2 bump.
 6. **§7 / §8** — separately, each on evidence.
 
 ## 11. Risks
