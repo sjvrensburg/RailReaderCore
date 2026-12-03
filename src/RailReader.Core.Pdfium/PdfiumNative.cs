@@ -320,6 +320,7 @@ internal static class PdfiumNative
 
     /// <summary>Page-object type constants returned by <see cref="FPDFPageObj_GetType"/>.</summary>
     internal const int FPDF_PAGEOBJ_PATH = 2;
+    internal const int FPDF_PAGEOBJ_IMAGE = 3;
     internal const int FPDF_PAGEOBJ_FORM = 5;
 
     /// <summary>Segment types returned by <see cref="FPDFPathSegment_GetType"/>.</summary>

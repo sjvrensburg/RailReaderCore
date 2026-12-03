@@ -18,6 +18,12 @@ public static class BlockPostProcessor
     /// <see cref="LineDetector"/>. Pass <paramref name="tuning"/> to override the raster
     /// thresholds that fallback uses; see <see cref="LineDetectionTuning"/>.
     /// </summary>
+    /// <param name="rasterImages">
+    /// Where the page draws bitmaps, from <see cref="IPdfRasterImageService"/>, or null. Lets a
+    /// screenshot the model split into widgets be kept as one figure (<see cref="ScreenshotCollapse"/>).
+    /// </param>
+    /// <param name="figureClassId">The model's class id for a figure, for such a merged block; see
+    /// <see cref="FigureClassId"/>.</param>
     /// <param name="skewTan">
     /// Tangent of the page's text-baseline skew, or 0 for none. Only line grouping consumes
     /// it — block geometry, orientation and every value this method returns stay in the same
@@ -36,8 +42,15 @@ public static class BlockPostProcessor
         IReadOnlyList<BBox>? ocrLines = null,
         PageRulings? rulings = null,
         LineDetectionTuning? tuning = null,
-        float skewTan = 0f)
+        float skewTan = 0f,
+        IReadOnlyList<BBox>? rasterImages = null,
+        int figureClassId = -1)
     {
+        // First, so a screenshot read as an app's widgets is one figure before anything trims,
+        // orients or splits those widgets into lines (see ScreenshotCollapse). It depends only on
+        // the PDF's own content, so the block set stays the same across post-processing options.
+        ScreenshotCollapse.Apply(blocks, rasterImages, charBoxes, imgW * scaleX, imgH * scaleY, figureClassId);
+
         // Overlap resolution and orientation are deliberately NOT given the skew. The first
         // trims model-produced block boxes, which are axis-aligned bounds of skewed content —
         // shearing that test would change the block set itself, which callers are promised is
@@ -49,6 +62,14 @@ public static class BlockPostProcessor
         // atomic line rather than be shattered by horizontal char clustering.
         OrientationDetector.DetectBlockOrientations(blocks, charBoxes, rgbBytes, imgW, imgH, scaleX, scaleY);
         DetectLinesForBlocks(blocks, rgbBytes, imgW, imgH, scaleX, scaleY, charBoxes, tableRowReading, cellNavigation, ocrLines, rulings, tuning, skewTan);
+    }
+
+    /// <summary>The first class in <paramref name="capabilities"/> mapped to <see cref="BlockRole.Figure"/>, or -1.</summary>
+    public static int FigureClassId(LayoutModelCapabilities capabilities)
+    {
+        foreach (var c in capabilities.Classes)
+            if (c.Role == BlockRole.Figure) return c.Id;
+        return -1;
     }
 
     /// <summary>Share of a block's characters another block must also hold for the block to count
