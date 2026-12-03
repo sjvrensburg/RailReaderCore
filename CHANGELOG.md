@@ -18,11 +18,16 @@
   - `LayoutBlock.Quad` comes from the model's regressed corners — no mask fitting.
   - Hosts rasterise at 800 px longest edge as for V3; the analyzer stretches the page to 800×800
     itself (V4 must not be letterboxed).
-  - Measured on academic PDFs (`tools/v4-probe/`): FP32 V4 takes ~0.74× V3's CPU time, INT8
-    ~0.4×; V4 finds 98 % of V3's blocks and orders them the same on 53 of 60 pages. On 88
-    pages the C# analyzer reproduces upstream's pipeline exactly (same blocks, same order).
+  - Measured on academic PDFs (`tools/v4-probe/`, `docs/pp-doclayoutv4-plan.md` §12): FP32
+    V4 takes 0.80× V3's CPU time and INT8 0.44× (Heron INT8: 0.35×); on the GPU, FP32 is
+    ~4.9× faster than on the CPU with identical blocks. V4 finds 98 % of V3's blocks, and its
+    own reading order puts a block after the one below it a third as often as V3's does. The
+    C# analyzer reproduces upstream's pipeline exactly on 88 pages, and our export matches
+    Paddle's own model (identical blocks and order on 30 pages).
 - `tools/layout-probe`, `rail-frame-probe` and `gpu-pipeline-probe` accept `v4`;
-  `layout-probe` can dump rasters and blocks (`LAYOUTPROBE_DUMP`).
+  `layout-probe` can dump rasters and blocks (`LAYOUTPROBE_DUMP`). `order-eval` can detect
+  with V4 (`ORDEREVAL_ARCH=v4`) and score model orders without a reference
+  (`model_order.py`); `PerfHarness --analyzer multiduel` times any set of analyzers paired.
 
 ## 0.97.0 — Markdown export reports failed VLM calls (2026-11-30)
 

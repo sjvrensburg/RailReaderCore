@@ -25,7 +25,12 @@ order is cosmetic.
 dotnet run -c Release --project tools/order-eval -- \
   <path-to-PP-DocLayoutV3.onnx> /tmp/oe <pdf-dir> [<pdf-dir> ...]
 # env: ORDEREVAL_MAXPAGES (default 12)
+#      ORDEREVAL_ARCH=v4: detect with PP-DocLayoutV4 (pass its model); V3Seq is then V4's order
 ```
+
+`model_order.py A_raw.json [B_raw.json ...]` scores each dump's *model* order (and XY-Cut++
+on the same boxes) with the reference-free after-below measure — the way to compare V3's
+and V4's own orders, whose detections differ.
 
 Writes `<prefix>_raw.json` and `<prefix>_merge<gap>.json` per swept gap, then:
 

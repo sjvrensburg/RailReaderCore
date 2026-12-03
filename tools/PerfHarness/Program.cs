@@ -15,6 +15,7 @@ using RailReader.Renderer.Skia;
 // Modes:
 //   --analyzer v3|pps|heron   full-pipeline stage timing (default v3)
 //   --analyzer duel           paired V3-vs-Heron A/B (noise-robust ratio)
+//   --analyzer multiduel      paired N-way A/B: --pdfs <dir|pdf> [--maxpdfs N] --pages N --rounds R --spec label=arch:model ...
 //   --analyzer sweep[-heron]  ONNX thread-config sweep for V3 / Heron
 
 string pdf = "/home/stefan/Downloads/energies-12-03569.pdf";
@@ -46,6 +47,34 @@ if (kind == "dump-rasters")
         outDir: "/home/stefan/RailReaderCore/tools/quant-probe/rasters",
         pagesPerPdf: 4,
         rasterEdge: 1024);
+    return;
+}
+
+if (kind == "multiduel")
+{
+    // --analyzer multiduel --pdfs <dir|pdf> --pages N --rounds R --spec label=arch:model ... (first spec is the baseline)
+    var pdfArg = Arg("--pdfs") ?? pdf;
+    var pdfs = Directory.Exists(pdfArg)
+        ? Directory.EnumerateFiles(pdfArg, "*.pdf").OrderBy(x => x).ToList()
+        : new List<string> { pdfArg };
+    if (Arg("--maxpdfs") is { } mp) pdfs = pdfs.Take(int.Parse(mp)).ToList();
+    var specs = new List<(string, LayoutModelArchitecture, string)>();
+    for (int i = 0; i < args.Length - 1; i++)
+        if (args[i] == "--spec")
+        {
+            var (label, rest) = (args[i + 1][..args[i + 1].IndexOf('=')], args[i + 1][(args[i + 1].IndexOf('=') + 1)..]);
+            var archName = rest[..rest.IndexOf(':')];
+            var arch = archName switch
+            {
+                "v3" => LayoutModelArchitecture.PPDocLayoutV3,
+                "v4" => LayoutModelArchitecture.PPDocLayoutV4,
+                "heron" => LayoutModelArchitecture.Heron,
+                "pps" => LayoutModelArchitecture.PPDocLayoutS,
+                _ => throw new ArgumentException(archName),
+            };
+            specs.Add((label, arch, rest[(rest.IndexOf(':') + 1)..]));
+        }
+    PerfHarness.MultiDuel.Run(pdfs, specs, maxPages, int.Parse(Arg("--rounds") ?? "3"));
     return;
 }
 
@@ -137,3 +166,9 @@ Console.WriteLine($"{"stage",-20}{"ms/pg",9}{"KB/pg",10}");
 foreach (var s in order)
     Console.WriteLine($"{s,-20}{ms[s] / pages,9:F2}{kb[s] / pages,10:F1}");
 Console.WriteLine($"WALL {sw.Elapsed.TotalMilliseconds / pages:F2} ms/pg | alloc {totMB:F1} MB ({totMB / pages:F2}/pg) | GC g0={GC.CollectionCount(0) - g0} g1={GC.CollectionCount(1) - g1} g2={GC.CollectionCount(2) - g2}");
+
+string? Arg(string name)
+{
+    int i = Array.IndexOf(args, name);
+    return i >= 0 && i + 1 < args.Length ? args[i + 1] : null;
+}

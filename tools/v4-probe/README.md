@@ -31,6 +31,18 @@ unlike V3 — quantizes to INT8.
 | .NET ORT 1.32 load + run | FP32 and INT8 load; scores bit-identical to Python ORT | `dotnet-check/` |
 | C# `PPDocLayoutV4LayoutAnalyzer` vs upstream pipeline, identical rasters, 88 pages | FP32 and INT8: same blocks and same reading order on 88/88 pages; min IoU 0.99997, max conf diff 1.2e-7 | `compare_csharp.py` |
 
+Phase 3 (validation of the C# analyzer, 2026-12-03, quiet box):
+
+| Measurement | Result | Script |
+|---|---|---|
+| transformers port vs **Paddle-native** model (`PaddlePaddle/PP-DocLayoutV4` @ d77d298, Paddle 3.3.1 CPU), identical input tensors, 30 pages | 762/762 detections matched, max score diff 4.7e-6, max corner diff 0.0003 px; warp params identical; order logits of kept queries within 0.001; **reading order identical 30/30** (at 0.4 and 0.5) | `paddle_dump.py` + `paddle_compare.py` |
+| CPU time through the C# analyzers, paired, rotating order, 24 pages × 3 rounds × 3 processes | vs V3 = 1: Heron-INT8 **0.35×**, V4 FP32 **0.80×**, V4-INT8 **0.44×** (V4-INT8 ≈ 1.27× Heron-INT8) | `PerfHarness --analyzer multiduel` |
+| GPU (RTX A2000, WebGPU EP), V4 FP32, 44 pages, layout + OCR concurrently | blocks vs CPU recall/precision 1.000/1.000; layout 6.7 s vs 32.9 s CPU (~4.9×); 60 s gpu+gpu stress: 377 layout runs, no crash | `gpu-pipeline-probe` |
+| Model reading order, reference-free (`after-below`: blocks read after the block directly below them in their column), 344 pages | V3 16/4271 (0.37 %); V4 **5/4339** (0.12 %); V4-INT8 **2/4316** (0.05 %); XY-Cut++ on the same boxes 8–13 | `order-eval` (`ORDEREVAL_ARCH=v4`) + `model_order.py` |
+| Robustness: each model vs its own clean result under rotate ±2/5°, keystone 8 %, scan noise, half-res, synthetic photo; 40 pages | own-block recall V4 ≥ V3 by 0–4 pts (rot +2° 0.973 vs 0.953, half-res 0.808 vs 0.766; scan 0.903 vs 0.910); order unchanged on 37–38/40 pages vs V3's 29–34; INT8 2–3 pts below FP32 under degradation | `degrade.py` |
+| INT8 tail (the 3/40 pages < 90 % recall) | each is one block on an 8–9 block page, a granularity difference (multi-panel figure split vs whole, a column-straddling reference fragment, a trailing line merged into a list) — no content lost; all 5 misses have FP32 score ≥ 0.55 | `int8_tail.py` |
+| Wider corpus (scan, bulletin, prospectus, programme, manual, 1979 typeset, proceedings), 14 pages | same blocks and order on typeset pages; V4 better on chart pages (finds figure title, splits panels); **V4 decomposes UI screenshots into widgets** (V3: one image) — worse for rail | `v3v4.py` |
+
 Absolute ms/page in the scripts' output were taken on a loaded box — trust the
 paired ratios only (see `reference-perf-measurement-caveats`).
 
@@ -82,6 +94,15 @@ $PY hf_publish.py out/PP-DocLayoutV4.onnx out/PP-DocLayoutV4-int8.onnx
 # Golden fixtures for D2RoDecoderTests (expected ranks from upstream's own decoder)
 $PY gen_order_fixtures.py ../../models/PP-DocLayoutV4.onnx hf/v4 $PDFS ../../tests/fixtures/d2ro/d2ro_cases.json
 
+# Paddle-native reference: separate venv with paddlepaddle>=3 + pymupdf + pillow;
+# model files from PaddlePaddle/PP-DocLayoutV4 (inference.json/.pdiparams/.yml)
+paddle/bin/python -I paddle_dump.py paddle_v4 $PDFS 30 out/pdump
+$PY paddle_compare.py out/pdump out/PP-DocLayoutV4.onnx hf/v4 [0.5]
+
+# Robustness to degradation, and the INT8 tail
+$PY degrade.py $V3 out/PP-DocLayoutV4.onnx,out/PP-DocLayoutV4-int8.onnx hf/v4 $PDFS 40 overlays
+$PY int8_tail.py out/PP-DocLayoutV4.onnx out/PP-DocLayoutV4-int8.onnx hf/v4 $PDFS overlays
+
 # C# analyzer vs upstream on the same rasters (layout-probe dumps what the analyzer saw)
 LAYOUTPROBE_DUMP=$PWD/out/v4dump LAYOUTPROBE_MAXPAGES=2 dotnet run -c Release \
   --project ../layout-probe -- $PDFS ../../models/PP-DocLayoutV4.onnx v4 > /dev/null
@@ -93,9 +114,9 @@ Page sampling is seeded (`parity.sample_pages`), so page indices passed to
 
 ## Not covered
 
-- GPU / WebGPU EP (expect FP32-only, as for V3/Heron).
-- transformers port vs the Paddle-native reference
-  (`PaddlePaddle/PP-DocLayoutV4`: `inference.json` + `.pdiparams`; `paddle2onnx`
-  is the fallback conversion route).
-- Photographed / skewed / newspaper pages — V4's headline gains are there; this
-  corpus is digital academic PDFs.
+- Real photographed / warped pages (only synthetic degradations, `degrade.py`), and
+  newspapers.
+- Other GPUs than one RTX A2000; FP16 (not exported — FP32 is the GPU model for the
+  TopK reason V3/Heron FP16 document).
+- PaddleX's own reading-order decoder (we compare the order logits with Paddle and
+  run transformers' decoder on both; transformers states it mirrors PaddleX).

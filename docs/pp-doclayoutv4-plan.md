@@ -2,9 +2,9 @@
 
 Status (2026-12-03): **phases 1–2 done** — models published (§5) and the Core
 analyzer, decoder, wiring and model-free tests landed on `feat/pp-doclayoutv4`.
-Phase 3 (validation) partly done: the C#-vs-upstream golden check passes on 88
-pages for both models (`tools/v4-probe/compare_csharp.py`); perf, GPU and the
-wider corpus remain. Feasibility numbers are in `tools/v4-probe/README.md`.
+**Phase 3 (validation) done** the same day — every §6 model-dependent check ran;
+results in `tools/v4-probe/README.md` (phase 3 table) and summarised in §12.
+Release (phase 4) and the default-model decision (§8) wait on the user.
 
 ## 1. Goal and non-goals
 
@@ -235,10 +235,9 @@ in v1 — no consumer yet.
 
 ## 11. Risks
 
-- **HF port vs Paddle reference** unverified. The PaddlePaddle team published
-  the safetensors themselves, but a port bug would be invisible to our parity
-  checks (they compare against the port). Mitigation: one-off comparison
-  against `paddle2onnx` of `PaddlePaddle/PP-DocLayoutV4` on ~10 pages.
+- ~~**HF port vs Paddle reference** unverified.~~ Retired: the Paddle-native
+  model (Paddle 3.3.1, no paddle2onnx needed) and our export agree on 30 pages —
+  identical detections and reading order (§12).
 - **TopK at the 300 cut-off** — already seen for V3/Heron in FP16 on GPU; V4
   uses the same selection. FP32-only on GPU (§4.3) is the known fix.
 - **Rail behaviour shifts with granularity.** V4 splits multi-panel charts into
@@ -247,5 +246,28 @@ in v1 — no consumer yet.
 - **Threshold calibration.** All agreement numbers used our 0.4; upstream
   uses 0.5. Report both in the validation run before fixing a V4 default in
   `LayoutDetectionTuning` (it is shared across analyzers today).
-- **INT8 tail**: 3/40 held-out pages under 90 % recall vs FP32 — inspect
-  those pages in phase 3 before making INT8 the V4 CPU default.
+- ~~**INT8 tail**~~: inspected — granularity differences on few-block pages,
+  no lost content (§12). INT8 is, however, 2–3 points less robust than FP32
+  under scan/photo degradation.
+- **UI screenshots.** V4 parses an embedded app screenshot into its widgets
+  (labels, toggles) where V3 returns one image — rail would stop on each.
+  Seen on a device manual; matters for manuals/how-to documents, not papers.
+
+## 12. Phase 3 results (2026-12-03)
+
+| Check | Result |
+|---|---|
+| C# analyzer vs upstream pipeline (88 pages, FP32 + INT8) | identical blocks and order on 88/88 |
+| Port vs Paddle-native (30 pages) | 762/762 detections, scores ±5e-6; order identical 30/30 at 0.4 and 0.5 |
+| CPU time vs V3 (paired) | Heron-INT8 0.35×, V4 FP32 0.80×, **V4-INT8 0.44×** (≈1.27× Heron-INT8) |
+| GPU (RTX A2000, FP32) | parity 1.000/1.000 vs CPU; ~4.9× faster than CPU; 60 s concurrent stress clean |
+| Model reading order, after-below errors (344 pages) | V3 0.37 %, V4 0.12 %, V4-INT8 0.05 % (XY-Cut++ 0.2–0.4 %) |
+| Robustness (synthetic rotate/keystone/scan/half-res/photo) | V4 own-block recall ≥ V3 by 0–4 pts; order stable on far more pages (37–38/40 vs 29–34) |
+| Threshold 0.4 vs 0.5 | INT8-vs-FP32 recall 0.990 vs 0.988; port-vs-Paddle identical at both — keep the shared 0.4 |
+| Wider corpus | equal on typeset pages, better on charts, worse on UI screenshots |
+
+Reading for §8: V4-INT8 is the most accurate reading order we have at 0.44× V3's
+CPU time, but 1.27× Heron-INT8's, and Heron's order comes from XY-Cut++, which is
+already within a few tenths of a percent on this measure. The default question is
+whether that order gain (and V4's model order for Markdown export) is worth ~27 %
+more CPU than the current default.
