@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.99.0 — Markdown export chooses its layout model (2026-12-03)
 
 - **Markdown export picks its layout model** — `MarkdownExportOptions.LayoutArchitecture`
   (`LayoutModelArchitecture?`, additive). Null, the default, picks the first model on disk in the
