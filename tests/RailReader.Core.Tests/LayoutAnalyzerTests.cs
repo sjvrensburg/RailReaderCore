@@ -133,6 +133,33 @@ public class LayoutAnalyzerTests
         Assert.Equal(2, blocks.Count);
     }
 
+    [Fact]
+    public void SuppressNestedBlocks_WideInnerPastMarginButAlmostAllInside_Removed()
+    {
+        // PP-DocLayoutV4, Catania (2025) JTSA p.11: one display-math line detected
+        // again inside its equation block, 2.11pt past the outer left edge.
+        var blocks = new List<LayoutBlock>
+        {
+            Block(54.74677f, 427.45755f, 277.80927f - 54.74677f, 653.7353f - 427.45755f),
+            Block(52.636597f, 527.2898f, 278.03223f - 52.636597f, 552.00433f - 527.2898f),
+        };
+        LayoutAnalyzer.SuppressNestedBlocks(blocks);
+        Assert.Single(blocks);
+        Assert.Equal(54.74677f, blocks[0].BBox.X);
+    }
+
+    [Fact]
+    public void SuppressNestedBlocks_InnerMostlyButNotAlmostAllInside_KeepsBoth()
+    {
+        var blocks = new List<LayoutBlock>
+        {
+            Block(0, 0, 100, 100),
+            Block(-10, 10, 100, 20), // 90% inside: below NestedAreaFraction
+        };
+        LayoutAnalyzer.SuppressNestedBlocks(blocks);
+        Assert.Equal(2, blocks.Count);
+    }
+
     [Theory]
     [InlineData(1920, 1080)] // PP-S rasterisation hint fed to V3 by mistake
     [InlineData(801, 800)]

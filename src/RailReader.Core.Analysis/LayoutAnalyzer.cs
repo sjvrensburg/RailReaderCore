@@ -326,9 +326,21 @@ public sealed class LayoutAnalyzer : ILayoutAnalyzer
     }
 
     /// <summary>
+    /// Fraction of a block's area that must lie inside a larger block for it to
+    /// count as nested even when an edge pokes out past the fixed margin.
+    /// </summary>
+    internal const float NestedAreaFraction = 0.95f;
+
+    /// <summary>
     /// Removes blocks that are fully contained within a larger block.
     /// Handles cases like inline_formula detected inside a text block,
     /// which would otherwise create redundant navigation targets.
+    /// A block counts as contained if every edge is within <c>margin</c> of
+    /// the outer box, or if at least <see cref="NestedAreaFraction"/> of its
+    /// area lies inside it. The fixed margin alone fails on wide boxes: a
+    /// display-math line that PP-DocLayoutV4 also detected inside its enclosing
+    /// equation block overshot the outer box's left edge by 2.1pt across a
+    /// 225pt width (98.9% inside) and stayed as a duplicate rail target.
     /// </summary>
     internal static void SuppressNestedBlocks(List<LayoutBlock> blocks)
     {
@@ -351,7 +363,17 @@ public sealed class LayoutAnalyzer : ILayoutAnalyzer
                     inner.X + inner.W <= outer.X + outer.W + margin &&
                     inner.Y + inner.H <= outer.Y + outer.H + margin;
 
-                if (contained && inner.W * inner.H < outer.W * outer.H)
+                float innerArea = inner.W * inner.H;
+                if (innerArea >= outer.W * outer.H) continue;
+
+                if (!contained && innerArea > 0)
+                {
+                    float ix = Math.Min(inner.X + inner.W, outer.X + outer.W) - Math.Max(inner.X, outer.X);
+                    float iy = Math.Min(inner.Y + inner.H, outer.Y + outer.H) - Math.Max(inner.Y, outer.Y);
+                    contained = ix > 0 && iy > 0 && ix * iy >= NestedAreaFraction * innerArea;
+                }
+
+                if (contained)
                     keep[j] = false;
             }
         }
