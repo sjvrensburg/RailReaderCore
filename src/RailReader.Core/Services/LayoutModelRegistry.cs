@@ -142,12 +142,50 @@ public static class LayoutModelRegistry
         ApproxSizeMb: 5,
         Sha256: "33688dbee1c23e34b81777e97cb428eb40f24b242c02b5f623484959e830aec8");
 
+    /// <summary>
+    /// PP-DocLayoutV4 with backbone-only static INT8 — the CPU choice for this
+    /// architecture. Only the HGNetV2 backbone <c>Conv</c>s are quantized (the
+    /// recipe that works for Heron); the hybrid encoder, decoder and the
+    /// reading-order heads stay FP32. Measured against the FP32 export on 40
+    /// held-out academic pages: recall 0.990 / precision 0.988, reading order
+    /// identical on every page, 1.86× faster on a VNNI CPU. Exported from
+    /// <c>PaddlePaddle/PP-DocLayoutV4_safetensors</c>; see <c>tools/v4-probe/</c>.
+    /// </summary>
+    public static LayoutModelDescriptor PPDocLayoutV4Int8 { get; } = new(
+        Id: "ppdoclayoutv4-int8",
+        DisplayName: "PP-DocLayoutV4 — INT8",
+        Architecture: LayoutModelArchitecture.PPDocLayoutV4,
+        FileName: "PP-DocLayoutV4-int8.onnx",
+        DownloadUrl: "https://huggingface.co/stefanj0/PP-DocLayoutV4-int8-onnx/resolve/main/PP-DocLayoutV4-int8.onnx",
+        RasterInputSize: 800,
+        ProvidesReadingOrder: true,
+        Quantized: true,
+        ApproxSizeMb: 62,
+        Sha256: "6aba7c07184817d66abe2677ee0f59b67751a8da5ff9b41acc075f19719f9b07");
+
+    /// <summary>
+    /// PP-DocLayoutV4 FP32 (25-class, quadrilateral boxes, model-supplied
+    /// reading order) — the GPU choice for this architecture, for the reason
+    /// <see cref="Resolve"/> gives: its query selection is the same TopK over
+    /// near-tied scores that FP16 reorders. ~0.74× V3's CPU time.
+    /// </summary>
+    public static LayoutModelDescriptor PPDocLayoutV4 { get; } = new(
+        Id: "ppdoclayoutv4",
+        DisplayName: "PP-DocLayoutV4 — FP32",
+        Architecture: LayoutModelArchitecture.PPDocLayoutV4,
+        FileName: "PP-DocLayoutV4.onnx",
+        DownloadUrl: "https://huggingface.co/stefanj0/PP-DocLayoutV4-ONNX/resolve/main/PP-DocLayoutV4.onnx",
+        RasterInputSize: 800,
+        ProvidesReadingOrder: true,
+        ApproxSizeMb: 136,
+        Sha256: "16474a93e29625c039920b2b07dee8ec5c1690fbde42b491582a45c664e2705b");
+
     /// <summary>The recommended model for new consumers (backbone-INT8 Heron).</summary>
     public static LayoutModelDescriptor Default => HeronInt8;
 
     /// <summary>All known models, default first.</summary>
     public static IReadOnlyList<LayoutModelDescriptor> All { get; } =
-        [HeronInt8, Heron, HeronFp16, PPDocLayoutV3, PPDocLayoutV3Fp16, PPDocLayoutS];
+        [HeronInt8, Heron, HeronFp16, PPDocLayoutV3, PPDocLayoutV3Fp16, PPDocLayoutS, PPDocLayoutV4Int8, PPDocLayoutV4];
 
     /// <summary>Looks up a descriptor by its <see cref="LayoutModelDescriptor.Id"/>; null if unknown.</summary>
     public static LayoutModelDescriptor? ById(string id)
@@ -160,7 +198,7 @@ public static class LayoutModelRegistry
 
     /// <summary>
     /// Routes an architecture + <see cref="AcceleratorPreference"/> to the descriptor
-    /// that backend wants — CPU gets the CPU-optimal export (INT8 for Heron, plain
+    /// that backend wants — CPU gets the CPU-optimal export (INT8 for Heron and PP-DocLayoutV4, plain
     /// FP32 otherwise). <b>GPU also gets the plain FP32 model, not an FP16 export
     /// (changed 2026-08-28 — see issue #109 / memory project-webgpu-gridsample-bug).</b>
     /// The FP16 GPU exports (<see cref="HeronFp16"/>, <see cref="PPDocLayoutV3Fp16"/>)
@@ -196,6 +234,8 @@ public static class LayoutModelRegistry
             (LayoutModelArchitecture.Heron, _) => HeronInt8,
             (LayoutModelArchitecture.PPDocLayoutV3, _) => PPDocLayoutV3,
             (LayoutModelArchitecture.PPDocLayoutS, _) => PPDocLayoutS,
+            (LayoutModelArchitecture.PPDocLayoutV4, AcceleratorPreference.Gpu) => PPDocLayoutV4,
+            (LayoutModelArchitecture.PPDocLayoutV4, _) => PPDocLayoutV4Int8,
             _ => throw new System.ArgumentOutOfRangeException(
                 nameof(architecture), architecture, "Unknown layout-model architecture"),
         };

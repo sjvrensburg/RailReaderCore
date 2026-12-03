@@ -14,10 +14,10 @@ using RailReader.Renderer.Skia;
 // A line is STRANDED when its own bounds land entirely outside the viewport, and FAR
 // when its near edge lands past the window's midpoint (half the screen empty).
 //
-//   RailFrameProbe <pdf> <modelPath> <heron|v3|pps> [firstPage] [lastPage] [zoom] [winW] [winH]
+//   RailFrameProbe <pdf> <modelPath> <heron|v3|pps|v4> [firstPage] [lastPage] [zoom] [winW] [winH]
 if (args.Length < 3)
 {
-    Console.Error.WriteLine("usage: RailFrameProbe <pdf> <modelPath> <heron|v3|pps> [first] [last] [zoom] [winW] [winH]");
+    Console.Error.WriteLine("usage: RailFrameProbe <pdf> <modelPath> <heron|v3|pps|v4> [first] [last] [zoom] [winW] [winH]");
     return 1;
 }
 
@@ -27,6 +27,7 @@ var arch = args[2].ToLowerInvariant() switch
     "heron" => LayoutModelArchitecture.Heron,
     "v3" => LayoutModelArchitecture.PPDocLayoutV3,
     "pps" => LayoutModelArchitecture.PPDocLayoutS,
+    "v4" => LayoutModelArchitecture.PPDocLayoutV4,
     _ => throw new ArgumentException($"unknown arch '{args[2]}'"),
 };
 int first = args.Length > 3 ? int.Parse(args[3]) : 0;

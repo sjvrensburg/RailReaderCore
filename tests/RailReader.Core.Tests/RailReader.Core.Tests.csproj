@@ -27,6 +27,9 @@
     <Content Include="../fixtures/mathabx/*.pdf"
              Link="fixtures/mathabx/%(Filename)%(Extension)"
              CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../fixtures/d2ro/*.json"
+             Link="fixtures/d2ro/%(Filename)%(Extension)"
+             CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

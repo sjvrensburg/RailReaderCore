@@ -7,6 +7,8 @@ using RailReader.Renderer.Skia;
 
 // Detect:  args[0] = V3 model path, args[1] = output json prefix, args[2..] = corpus dirs
 //          env: ORDEREVAL_MAXPAGES (default 12)
+//               ORDEREVAL_ARCH=v4: detect with PP-DocLayoutV4 instead (args[0] is then its
+//               model); "V3Seq" in the dump is then V4's own model order
 // Reorder: reorder <in_raw.json> <out.json>
 //          re-runs the production XYCutPlusPlusResolver on the boxes a detect run dumped —
 //          no model, no PDFs, seconds instead of a detector pass. See README.
@@ -39,8 +41,10 @@ var variants = new (string Name, Func<BlockRole, int> Cls)[]
 RailReaderLogging.Logger = NullLogger.Instance;
 var factory = new SkiaPdfServiceFactory();
 
-Console.Error.WriteLine($"Loading V3 analyzer: {v3Path}  (gap={Gap}, variants={string.Join(",", variants.Select(v => v.Name))})");
-using var analyzer = new LayoutAnalyzer(v3Path);
+var arch = Environment.GetEnvironmentVariable("ORDEREVAL_ARCH") == "v4"
+    ? LayoutModelArchitecture.PPDocLayoutV4 : LayoutModelArchitecture.PPDocLayoutV3;
+Console.Error.WriteLine($"Loading {arch} analyzer: {v3Path}  (gap={Gap}, variants={string.Join(",", variants.Select(v => v.Name))})");
+using var analyzer = LayoutAnalyzerFactory.Create(arch, v3Path);
 int inputSize = analyzer.Capabilities.InputSize;
 
 var pdfs = new List<string>();

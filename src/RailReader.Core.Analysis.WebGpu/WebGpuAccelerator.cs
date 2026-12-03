@@ -648,6 +648,7 @@ public static class WebGpuAccelerator
             case LayoutModelArchitecture.Heron: HeronLayoutAnalyzer.ConfigureSession = hook; break;
             case LayoutModelArchitecture.PPDocLayoutS: PPDocLayoutSLayoutAnalyzer.ConfigureSession = hook; break;
             case LayoutModelArchitecture.PPDocLayoutV3: LayoutAnalyzer.ConfigureSession = hook; break;
+            case LayoutModelArchitecture.PPDocLayoutV4: PPDocLayoutV4LayoutAnalyzer.ConfigureSession = hook; break;
             default: throw new ArgumentOutOfRangeException(nameof(architecture), architecture, "Unknown layout-model architecture");
         }
     }

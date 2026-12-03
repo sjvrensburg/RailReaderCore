@@ -28,4 +28,13 @@ public enum LayoutModelArchitecture
     /// post-processing baked into the graph. 640×640 distort-resized input.
     /// </summary>
     Heron,
+
+    /// <summary>
+    /// PP-DocLayoutV4 (RT-DETR family, PaddleOCR-VL-1.8's layout model). Single
+    /// <c>pixel_values</c> input, 800×800 distort-resized (not letterboxed);
+    /// emits class logits, quadrilateral boxes and pairwise reading-order
+    /// logits that are decoded outside the graph. Same 25-class table as
+    /// <see cref="PPDocLayoutV3"/>.
+    /// </summary>
+    PPDocLayoutV4,
 }

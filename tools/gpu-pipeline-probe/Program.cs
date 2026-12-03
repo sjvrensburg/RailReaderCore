@@ -19,7 +19,7 @@ using RapidOcrNet;
 //   3. Stability — sustained concurrent gpu+gpu load for --stress seconds; a native crash kills the
 //                 process, so a clean "stress: ok" line is the evidence.
 //
-//   GpuPipelineProbe <pdf|dir> <heron|v3> <layoutModel> [pagesPerPdf=2]
+//   GpuPipelineProbe <pdf|dir> <heron|v3|v4> <layoutModel> [pagesPerPdf=2]
 //                    [--ocr=v5-latin|v6-tiny|v6-small|v6-medium] [--device=N] [--stress=60]
 //                    [--construct-race]
 //
@@ -36,7 +36,7 @@ var positional = args.Where(a => !a.StartsWith("--", StringComparison.Ordinal)).
 string? Opt(string name) => args.FirstOrDefault(a => a.StartsWith($"--{name}=", StringComparison.Ordinal))?[(name.Length + 3)..];
 if (positional.Length < 3)
 {
-    Console.Error.WriteLine("usage: GpuPipelineProbe <pdf|dir> <heron|v3> <layoutModel> [pagesPerPdf=2] [--ocr=tier] [--device=N] [--stress=60]");
+    Console.Error.WriteLine("usage: GpuPipelineProbe <pdf|dir> <heron|v3|v4> <layoutModel> [pagesPerPdf=2] [--ocr=tier] [--device=N] [--stress=60]");
     return 1;
 }
 
@@ -45,6 +45,7 @@ var arch = positional[1].ToLowerInvariant() switch
 {
     "heron" => LayoutModelArchitecture.Heron,
     "v3" => LayoutModelArchitecture.PPDocLayoutV3,
+    "v4" => LayoutModelArchitecture.PPDocLayoutV4,
     var a => throw new ArgumentException($"unknown arch '{a}'"),
 };
 string layoutModel = positional[2];

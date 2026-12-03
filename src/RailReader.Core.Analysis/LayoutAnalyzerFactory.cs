@@ -25,6 +25,7 @@ public static class LayoutAnalyzerFactory
             LayoutModelArchitecture.Heron => new HeronLayoutAnalyzer(modelPath),
             LayoutModelArchitecture.PPDocLayoutS => new PPDocLayoutSLayoutAnalyzer(modelPath),
             LayoutModelArchitecture.PPDocLayoutV3 => new LayoutAnalyzer(modelPath),
+            LayoutModelArchitecture.PPDocLayoutV4 => new PPDocLayoutV4LayoutAnalyzer(modelPath),
             _ => throw new System.ArgumentOutOfRangeException(
                 nameof(architecture), architecture, "Unknown layout-model architecture"),
         };
@@ -45,6 +46,7 @@ public static class LayoutAnalyzerFactory
             LayoutModelArchitecture.Heron => DoclingHeronRoles.Capabilities,
             LayoutModelArchitecture.PPDocLayoutS => PPDocLayoutSRoles.Capabilities,
             LayoutModelArchitecture.PPDocLayoutV3 => PPDocLayoutV3Roles.Capabilities,
+            LayoutModelArchitecture.PPDocLayoutV4 => PPDocLayoutV4Roles.Capabilities,
             _ => throw new System.ArgumentOutOfRangeException(
                 nameof(architecture), architecture, "Unknown layout-model architecture"),
         };
