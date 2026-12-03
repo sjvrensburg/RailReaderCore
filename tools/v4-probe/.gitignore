@@ -1,0 +1,10 @@
+# Generated artifacts: keep the scripts, not these.
+hf/
+out/
+overlays/
+.venv/
+*.onnx
+*.f32
+__pycache__/
+bin/
+obj/
