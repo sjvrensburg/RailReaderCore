@@ -316,7 +316,8 @@ public sealed class MarkdownExportService : IMarkdownExportService
         var (rgbBytes, pxW, pxH) = pdf.RenderPagePixmap(pageIdx, analyzer.Capabilities.InputSize);
         var pageText = textService.ExtractPageText(pdf.PdfBytes, pageIdx, pdf.Password);
         var analysis = LayoutAnalysisPipeline.RunWithPixmap(
-            analyzer, rgbBytes, pxW, pxH, pageW, pageH, pageText.CharBoxes, resolver: null, ct);
+            analyzer, rgbBytes, pxW, pxH, pageW, pageH, pageText.CharBoxes, resolver: null, ct,
+            textService.ExtractRasterImages(pdf.PdfBytes, pageIdx, 0, pdf.Password));
         var blocks = analysis.Blocks;
 
         if (blocks.Count == 0)

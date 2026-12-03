@@ -16,6 +16,9 @@ public sealed class DocumentModel : IDisposable
     // also read the page's vector ruling lines, which give exact table column grids. Discovered
     // by cast so no consumer has to change its wiring to gain it.
     private readonly IPdfRulingService? _pdfRulings;
+    // Optional capability (see IPdfRasterImageService): where a page draws bitmaps, so a
+    // screenshot the model split into widgets stays one figure.
+    private readonly IPdfRasterImageService? _pdfImages;
     private readonly IPdfLinkService _pdfLink;
     private readonly IThreadMarshaller _marshaller;
     private readonly ILogger _logger;
@@ -157,6 +160,7 @@ public sealed class DocumentModel : IDisposable
             _textlessPages.Clear();
         }
         _rulingCache.Clear();
+        _imageCache.Clear();
         _linkCache.Clear();
         _analysisCache.Clear();
         _analysisFailures.Clear();
@@ -267,6 +271,8 @@ public sealed class DocumentModel : IDisposable
     // cached. Concurrent because the prep tasks run it off the UI thread; keyed on the rotation
     // so an in-flight task can never seed the cache with old-frame geometry.
     private readonly ConcurrentDictionary<(int Page, int Rotation), PageRulings?> _rulingCache = new();
+    // Raster-image bounds by (page, view rotation), cached for the same reasons as rulings.
+    private readonly ConcurrentDictionary<(int Page, int Rotation), IReadOnlyList<BBox>?> _imageCache = new();
     public IReadOnlyDictionary<int, PageText> TextCache => _textCache;
     public IReadOnlyDictionary<int, List<PdfLink>> LinkCache => _linkCache;
 
@@ -422,6 +428,7 @@ public sealed class DocumentModel : IDisposable
         _pdf = pdf;
         _pdfText = pdfText;
         _pdfRulings = pdfText as IPdfRulingService;
+        _pdfImages = pdfText as IPdfRasterImageService;
         _pdfLink = pdfLink;
         PageCount = _pdf.PageCount;
         _title = Path.GetFileName(filePath);
@@ -486,9 +493,17 @@ public sealed class DocumentModel : IDisposable
         foreach (var key in _rulingCache.Keys)
             if (!AnyViewportNeeds(key.Page))
                 (staleRulings ??= []).Add(key);
-        if (staleRulings is null) return;
-        foreach (var key in staleRulings)
-            _rulingCache.TryRemove(key, out _);
+        if (staleRulings is not null)
+            foreach (var key in staleRulings)
+                _rulingCache.TryRemove(key, out _);
+
+        List<(int, int)>? staleImages = null;
+        foreach (var key in _imageCache.Keys)
+            if (!AnyViewportNeeds(key.Page))
+                (staleImages ??= []).Add(key);
+        if (staleImages is not null)
+            foreach (var key in staleImages)
+                _imageCache.TryRemove(key, out _);
     }
 
     private void EvictUnneeded<TValue>(Dictionary<int, TValue> cache)
@@ -729,6 +744,7 @@ public sealed class DocumentModel : IDisposable
                 var (rgb, pxW, pxH) = _pdf.RenderPagePixmap(page, worker.InputSize, viewRotation);
                 var pageText = _pdfText.ExtractPageText(_pdf.PdfBytes, page, viewRotation, _pdf.Password);
                 var rulings = ExtractRulings(page, viewRotation);
+                var images = ExtractRasterImages(page, viewRotation);
                 _logger.Debug($"[SubmitAnalysis] Page {page}: pixmap ready {pxW}x{pxH}, {pageText.CharBoxes.Count} chars, submitting...");
                 _marshaller.Post(() =>
                 {
@@ -745,7 +761,7 @@ public sealed class DocumentModel : IDisposable
                     // this view. False with nothing in flight is a refusal (the worker's stages
                     // stopped after a fatal startup failure) and nothing ever will (issue #172).
                     if (!worker.Submit(new AnalysisRequest(filePath, page, rgb, pxW, pxH, pageW, pageH,
-                            charBoxes, pars, rulings, viewRotation, skew, ct))
+                            charBoxes, pars, rulings, viewRotation, skew, ct, images))
                         && !worker.IsInFlight(filePath, page, pars))
                         AbandonRailSetup(vp);
                 });
@@ -895,6 +911,7 @@ public sealed class DocumentModel : IDisposable
                     var (rgb, pxW, pxH) = _pdf.RenderPagePixmap(page, worker.InputSize, viewRotation);
                     var pageText = _pdfText.ExtractPageText(_pdf.PdfBytes, page, viewRotation, _pdf.Password);
                     var rulings = ExtractRulings(page, viewRotation);
+                    var images = ExtractRasterImages(page, viewRotation);
                     _marshaller.Post(() =>
                     {
                         // viewRotation: same stale-frame guard as SubmitAnalysis — don't repopulate
@@ -904,7 +921,7 @@ public sealed class DocumentModel : IDisposable
                             CacheExtractedText(page, pageText);
                             var (charBoxes, skew) = AnalysisInputFor(page, pageText);
                             worker.Submit(new AnalysisRequest(filePath, page, rgb, pxW, pxH, pageW, pageH,
-                                charBoxes, pars, rulings, viewRotation, skew, ct));
+                                charBoxes, pars, rulings, viewRotation, skew, ct, images));
                         }
                     });
                 }
@@ -985,7 +1002,7 @@ public sealed class DocumentModel : IDisposable
                 var (rgb, pxW, pxH) = _pdf.RenderPagePixmap(page, worker.InputSize, _viewRotation);
                 worker.Submit(new AnalysisRequest(FilePath, page, rgb, pxW, pxH, pageW, pageH,
                     charBoxes, pars, ExtractRulings(page, _viewRotation), _viewRotation, skew,
-                    _cts.Token));
+                    _cts.Token, ExtractRasterImages(page, _viewRotation)));
                 return true;
             }
             catch (Exception ex)
@@ -1616,6 +1633,32 @@ public sealed class DocumentModel : IDisposable
     /// submission paths all ask for the same pages.
     /// </para>
     /// </summary>
+    /// <summary>
+    /// The page's raster-image bounds (<see cref="IPdfRasterImageService"/>), or null when the
+    /// backend cannot report them, the page has none, or extraction failed — in each case the
+    /// model's blocks are used as they are. Cached per (page, rotation) like
+    /// <see cref="ExtractRulings"/>.
+    /// </summary>
+    private IReadOnlyList<BBox>? ExtractRasterImages(int page, int viewRotation)
+    {
+        if (_pdfImages is null) return null;
+        var key = (page, viewRotation);
+        if (_imageCache.TryGetValue(key, out var cached)) return cached;
+        try
+        {
+            var images = _pdfImages.ExtractRasterImages(_pdf.PdfBytes, page, viewRotation, _pdf.Password);
+            var result = images.Count == 0 ? null : images;
+            _imageCache[key] = result;
+            return result;
+        }
+        catch (Exception ex)
+        {
+            _logger.Error($"Raster-image extraction failed for page {page}; screenshots are not merged", ex);
+            _imageCache[key] = null;
+            return null;
+        }
+    }
+
     private PageRulings? ExtractRulings(int page, int viewRotation)
     {
         if (_pdfRulings is null) return null;

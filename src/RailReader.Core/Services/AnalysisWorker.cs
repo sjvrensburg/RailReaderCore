@@ -35,7 +35,11 @@ public sealed record AnalysisRequest(
     //
     // Deliberately NOT wired to navigation: analysis for a page the reader has left is still
     // cached and still wanted, so abandoning it would only buy a repeat later.
-    CancellationToken Cancellation = default);
+    CancellationToken Cancellation = default,
+    // Where the page draws bitmaps, when the PDF backend can say (see IPdfRasterImageService);
+    // lets post-processing keep a screenshot the model split into widgets as one figure. Null for
+    // a backend that cannot, or a page with no images.
+    IReadOnlyList<BBox>? RasterImages = null);
 
 public sealed record AnalysisResult(
     string FilePath, int Page, AnalysisParams Params, PageAnalysis Analysis,
@@ -473,7 +477,8 @@ public sealed class AnalysisWorker : IDisposable
                     BlockPostProcessor.PostProcess(
                         analysis.Blocks, request.RgbBytes, request.PxW, request.PxH,
                         mapScaleX, mapScaleY, charBoxes, request.Params.TableRowReading,
-                        request.Params.CellNavigation, job.OcrLines, request.Rulings, _tuning, skewTan);
+                        request.Params.CellNavigation, job.OcrLines, request.Rulings, _tuning, skewTan,
+                        request.RasterImages, BlockPostProcessor.FigureClassId(Capabilities));
 
                     _logger.Debug($"[Worker] Page {request.Page}: {analysis.Blocks.Count} blocks detected");
 

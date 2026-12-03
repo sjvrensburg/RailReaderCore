@@ -1,5 +1,37 @@
 # Changelog
 
+## Unreleased
+
+- **Screenshots stay one figure** — a layout model can read a screenshot of an app (a phone's
+  settings screen, a dialog) as a page of its own: each label a text block, the form a table, the
+  keyboard another table, and rail mode stopped on every one. PP-DocLayoutV4 does this to phone
+  screenshots (a 3-page Apple setup guide: 35 rail blocks with V4, 13 with Heron); V3 and Heron
+  occasionally. Post-processing now merges them: when at least two text-carrying blocks lie
+  (≥70 %) inside one embedded bitmap with no text-layer characters under them, those blocks become
+  one `Figure` block covering the bitmap, in the place of the first (`ScreenshotCollapse`, run
+  first in `BlockPostProcessor.PostProcess`). Left alone:
+  - a bitmap holding one block, or one table plus one title/footer line: a table pasted in as a
+    picture, which rail steps through by row;
+  - a bitmap holding a code block: a terminal or editor screenshot, whose lines rail reads (every
+    model classes terminal output as code);
+  - blocks with real characters under the part inside the bitmap, and a bitmap with more than 20
+    characters drawn over it;
+  - bitmaps under 2 % or over 85 % of the page, and pages with no text layer (scans).
+
+  Checked on 442 image pages of seven Manning books and 83 of a mixed folder, with all three
+  models. What still merges is app and dashboard screenshots, diagram and panel labels drawn
+  into raster figures, and bitmap letterhead footers. The exemptions were added after the first
+  version of the rule swallowed terminal screenshots and raster tables.
+  - New optional backend capability `IPdfRasterImageService` (bitmap bounds in the view-rotated
+    display frame), implemented by both text services (PDFium walks image objects through form
+    XObjects with matrices composed; PdfPig uses `page.GetImages()`) and forwarded by
+    `GatedPdfPigTextService`. Discovered by casting the text service, like `IPdfRulingService`.
+  - Additive parameters: `BlockPostProcessor.PostProcess(…, rasterImages, figureClassId)`,
+    `AnalysisRequest.RasterImages`, `LayoutAnalysisPipeline.RunWithPixmap(…, rasterImages)`, and
+    `BlockPostProcessor.FigureClassId(capabilities)`. `DocumentModel` (all three submission
+    paths), `LayoutAnalysisPipeline.Run` and Markdown export pass the rects; a caller of
+    `RunWithPixmap` that passes none sees no change.
+
 ## 0.99.0 — Markdown export chooses its layout model (2026-12-03)
 
 - **Markdown export picks its layout model** — `MarkdownExportOptions.LayoutArchitecture`

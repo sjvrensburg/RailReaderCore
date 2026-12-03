@@ -28,14 +28,17 @@ public static class LayoutAnalysisPipeline
         var (pageW, pageH) = pdf.GetPageSize(pageIndex);
         var (rgbBytes, pxW, pxH) = pdf.RenderPagePixmap(pageIndex, analyzer.Capabilities.InputSize);
         var pageText = pdfText.ExtractPageText(pdf.PdfBytes, pageIndex, pdf.Password);
+        var images = (pdfText as IPdfRasterImageService)?.ExtractRasterImages(pdf.PdfBytes, pageIndex, 0, pdf.Password);
 
-        return RunWithPixmap(analyzer, rgbBytes, pxW, pxH, pageW, pageH, pageText.CharBoxes, resolver, ct);
+        return RunWithPixmap(analyzer, rgbBytes, pxW, pxH, pageW, pageH, pageText.CharBoxes, resolver, ct, images);
     }
 
     /// <summary>
     /// Same as <see cref="Run"/> but lets the caller supply a pre-rendered pixmap
     /// and char boxes. Used when those are already available (e.g. inside the export
-    /// loop, which extracts text separately).
+    /// loop, which extracts text separately). Pass <paramref name="rasterImages"/> (from
+    /// <see cref="IPdfRasterImageService"/>) to keep a screenshot the model split into widgets as
+    /// one figure, as the worker does.
     /// </summary>
     public static PageAnalysis RunWithPixmap(
         ILayoutAnalyzer analyzer,
@@ -43,7 +46,8 @@ public static class LayoutAnalysisPipeline
         double pageW, double pageH,
         IReadOnlyList<CharBox>? charBoxes,
         IReadingOrderResolver? resolver = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        IReadOnlyList<BBox>? rasterImages = null)
     {
         var analysis = analyzer.RunAnalysis(rgbBytes, pxW, pxH, pageW, pageH, charBoxes, ct);
 
@@ -54,7 +58,8 @@ public static class LayoutAnalysisPipeline
 
         float mapScaleX = pxW > 0 ? (float)(pageW / pxW) : 1f;
         float mapScaleY = pxH > 0 ? (float)(pageH / pxH) : 1f;
-        BlockPostProcessor.PostProcess(analysis.Blocks, rgbBytes, pxW, pxH, mapScaleX, mapScaleY, charBoxes);
+        BlockPostProcessor.PostProcess(analysis.Blocks, rgbBytes, pxW, pxH, mapScaleX, mapScaleY, charBoxes,
+            rasterImages: rasterImages, figureClassId: BlockPostProcessor.FigureClassId(analyzer.Capabilities));
 
         return analysis;
     }
