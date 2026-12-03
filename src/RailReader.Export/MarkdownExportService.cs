@@ -33,11 +33,64 @@ public sealed class MarkdownExportService : IMarkdownExportService
     };
 
     /// <summary>
-    /// Resolves and constructs the layout analyzer for <paramref name="accelerator"/>.
-    /// A GPU request that has no available device, or whose model fails to load on
-    /// one, falls back to the CPU descriptor rather than failing the export — GPU is
-    /// always additive here, never required. Returns null only if neither the GPU nor
-    /// the CPU model file can be found on disk.
+    /// Export's automatic model order: models that supply their own reading order first (V4 orders
+    /// best, then V3), then Heron (what railreader2 bundles), then PP-DocLayout-S. Any of them beats
+    /// exporting without layout.
+    /// </summary>
+    internal static readonly LayoutModelArchitecture[] AutomaticOrder =
+    [
+        LayoutModelArchitecture.PPDocLayoutV4,
+        LayoutModelArchitecture.PPDocLayoutV3,
+        LayoutModelArchitecture.Heron,
+        LayoutModelArchitecture.PPDocLayoutS,
+    ];
+
+    /// <summary><paramref name="requested"/> first, if given, then <see cref="AutomaticOrder"/>.
+    /// A value outside the enum (a stale or hand-edited config) is ignored.</summary>
+    internal static IEnumerable<LayoutModelArchitecture> CandidateOrder(LayoutModelArchitecture? requested)
+        => requested is { } r && Enum.IsDefined(r) ? AutomaticOrder.Where(a => a != r).Prepend(r) : AutomaticOrder;
+
+    /// <summary>
+    /// The model file for <paramref name="architecture"/> on CPU: its CPU descriptor's file, else its
+    /// GPU descriptor's (V4's and Heron's FP32 GPU models run on CPU too, more slowly). Null if
+    /// neither is on disk. <paramref name="find"/> is <see cref="LayoutModelLocator.FindModelPath(LayoutModelDescriptor)"/>
+    /// outside tests.
+    /// </summary>
+    internal static (LayoutModelDescriptor Descriptor, string Path)? FindCpuModel(
+        LayoutModelArchitecture architecture, Func<LayoutModelDescriptor, string?> find)
+    {
+        var cpu = LayoutModelRegistry.Resolve(architecture, AcceleratorPreference.Cpu);
+        var gpu = LayoutModelRegistry.Resolve(architecture, AcceleratorPreference.Gpu);
+        foreach (var desc in cpu == gpu ? [cpu] : new[] { cpu, gpu })
+        {
+            if (find(desc) is { } path)
+                return (desc, path);
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// The model a CPU export loads: the first of <see cref="CandidateOrder"/> with a model on disk,
+    /// or null if there is none.
+    /// </summary>
+    internal static (LayoutModelDescriptor Descriptor, string Path)? SelectCpuModel(
+        LayoutModelArchitecture? requested, Func<LayoutModelDescriptor, string?> find)
+    {
+        foreach (var architecture in CandidateOrder(requested))
+        {
+            if (FindCpuModel(architecture, find) is { } found)
+                return found;
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// Resolves and constructs the layout analyzer: for each architecture in
+    /// <see cref="CandidateOrder"/>, its GPU model when <paramref name="accelerator"/> asks for
+    /// one and a device and the file are present, else its CPU model (<see cref="FindCpuModel"/>).
+    /// GPU is always additive here, never required: a missing device or file, or a model that
+    /// fails to load on the GPU, falls back to the CPU model. Returns null only if no layout
+    /// model is on disk at all.
     ///
     /// <para>
     /// The analyzer classes' <c>ConfigureSession</c> hooks are process-wide static
@@ -49,49 +102,110 @@ public sealed class MarkdownExportService : IMarkdownExportService
     /// onto the WebGPU EP or silently downgrading a concurrent GPU export to CPU.
     /// </para>
     /// </summary>
-    private ILayoutAnalyzer? BuildAnalyzer(AcceleratorPreference accelerator)
+    private ILayoutAnalyzer? BuildAnalyzer(AcceleratorPreference accelerator, LayoutModelArchitecture? requested)
+        => BuildAnalyzer(accelerator, requested, LayoutModelLocator.FindModelPath);
+
+    /// <summary>
+    /// <see cref="BuildAnalyzer(AcceleratorPreference, LayoutModelArchitecture?)"/> with the file
+    /// lookup injected (tests). A model file that fails to load — corrupt, truncated, an
+    /// incompatible export — is skipped with a warning and the next candidate tried: with V4 first
+    /// in the order, one bad V4 file must not break exports that V3 or Heron can run.
+    /// </summary>
+    internal ILayoutAnalyzer? BuildAnalyzer(AcceleratorPreference accelerator, LayoutModelArchitecture? requested,
+        Func<LayoutModelDescriptor, string?> find)
     {
         lock (WebGpuAccelerator.ConstructionLock)
         {
-            var architecture = LayoutModelArchitecture.PPDocLayoutV3;
+            if (requested is { } r && !Enum.IsDefined(r))
+                _logger.Warn($"Unknown layout model architecture ({(int)r}); choosing one automatically.");
 
-            // Only actually attempt GPU once a device is confirmed present — a request
-            // with no available device (no Vulkan loader, no supported GPU, etc.) drops
-            // straight to the CPU path below rather than resolving the GPU descriptor
-            // and then discovering the mismatch later.
-            bool gpuEnabled = accelerator == AcceleratorPreference.Gpu && WebGpuAccelerator.TryEnable(architecture);
-            if (gpuEnabled)
+            bool gpuRequested = accelerator == AcceleratorPreference.Gpu;
+            foreach (var architecture in CandidateOrder(requested))
             {
+                if (gpuRequested && TryBuildGpu(architecture, find) is { } gpu)
+                {
+                    WarnIfSubstituted(requested, architecture);
+                    return gpu;
+                }
+                if (FindCpuModel(architecture, find) is not { } cpu)
+                    continue;
+
+                ILayoutAnalyzer analyzer;
                 try
                 {
-                    var gpuDescriptor = LayoutModelRegistry.Resolve(architecture, AcceleratorPreference.Gpu);
-                    var gpuPath = LayoutModelLocator.FindModelPath(gpuDescriptor);
-                    if (gpuPath is null)
-                    {
-                        _logger.Warn("GPU model not found on disk; falling back to CPU.");
-                    }
-                    else
-                    {
-                        try
-                        {
-                            return LayoutAnalyzerFactory.Create(gpuDescriptor, gpuPath);
-                        }
-                        catch (Exception ex)
-                        {
-                            _logger.Warn($"GPU analyzer construction failed, falling back to CPU: {ex.Message}");
-                        }
-                    }
+                    analyzer = LayoutAnalyzerFactory.Create(cpu.Descriptor, cpu.Path);
                 }
-                finally
+                catch (Exception ex)
                 {
-                    WebGpuAccelerator.Disable(architecture); // don't leak the hook past construction
+                    _logger.Warn($"{cpu.Descriptor.DisplayName} could not be loaded ({cpu.Path}): {ex.Message.TrimEnd('.', ' ')}. Trying the next layout model.");
+                    continue;
                 }
+                WarnIfSubstituted(requested, architecture);
+                if (gpuRequested)
+                {
+                    // Architecture outranks accelerator here (reading quality over speed), so a GPU
+                    // request can end on the CPU even if a later model could have used the GPU.
+                    _logger.Warn($"GPU acceleration was requested, but {cpu.Descriptor.DisplayName} could not run on the GPU "
+                        + $"({GpuUnavailableReason(architecture, find)}); exporting on the CPU.");
+                }
+                _logger.Info($"Export layout model: {cpu.Descriptor.DisplayName} (CPU) — {cpu.Path}");
+                return analyzer;
             }
-
-            var cpuDescriptor = LayoutModelRegistry.Resolve(architecture, AcceleratorPreference.Cpu);
-            var cpuPath = LayoutModelLocator.FindModelPath(cpuDescriptor);
-            return cpuPath != null ? LayoutAnalyzerFactory.Create(cpuDescriptor, cpuPath) : null;
+            _logger.Warn("No usable layout model on disk; exporting without layout analysis.");
+            return null;
         }
+    }
+
+    /// <summary>
+    /// The GPU analyzer for <paramref name="architecture"/>, or null when it has no GPU model
+    /// (PP-DocLayout-S), the file is missing, no device is available, or construction fails.
+    /// Only a construction failure warns: the other cases are normal for models the user never
+    /// installed for the GPU, and <see cref="BuildAnalyzer(AcceleratorPreference, LayoutModelArchitecture?, Func{LayoutModelDescriptor, string?})"/>
+    /// warns once if the export ends on the CPU. Caller holds <see cref="WebGpuAccelerator.ConstructionLock"/>.
+    /// </summary>
+    private ILayoutAnalyzer? TryBuildGpu(LayoutModelArchitecture architecture, Func<LayoutModelDescriptor, string?> find)
+    {
+        if (architecture == LayoutModelArchitecture.PPDocLayoutS) return null;
+
+        var gpuDescriptor = LayoutModelRegistry.Resolve(architecture, AcceleratorPreference.Gpu);
+        // Look for the file before enabling: a missing file then never installs a hook.
+        var gpuPath = find(gpuDescriptor);
+        if (gpuPath is null)
+        {
+            _logger.Info($"{gpuDescriptor.DisplayName} (GPU model) not found on disk.");
+            return null;
+        }
+        if (!WebGpuAccelerator.TryEnable(architecture)) return null; // no device
+        try
+        {
+            var analyzer = LayoutAnalyzerFactory.Create(gpuDescriptor, gpuPath);
+            _logger.Info($"Export layout model: {gpuDescriptor.DisplayName} (GPU) — {gpuPath}");
+            return analyzer;
+        }
+        catch (Exception ex)
+        {
+            _logger.Warn($"{gpuDescriptor.DisplayName} could not be loaded on the GPU: {ex.Message}");
+            return null;
+        }
+        finally
+        {
+            WebGpuAccelerator.Disable(architecture); // don't leak the hook past construction
+        }
+    }
+
+    /// <summary>Why <see cref="TryBuildGpu"/> returned null, for the end-on-CPU warning.</summary>
+    private static string GpuUnavailableReason(LayoutModelArchitecture architecture, Func<LayoutModelDescriptor, string?> find)
+    {
+        if (architecture == LayoutModelArchitecture.PPDocLayoutS) return "it has no GPU model";
+        var gpuDescriptor = LayoutModelRegistry.Resolve(architecture, AcceleratorPreference.Gpu);
+        if (find(gpuDescriptor) is null) return $"its GPU model {gpuDescriptor.FileName} is not installed";
+        return WebGpuAccelerator.IsAvailable ? "it failed to load on the GPU" : "no compatible GPU device was found";
+    }
+
+    private void WarnIfSubstituted(LayoutModelArchitecture? requested, LayoutModelArchitecture used)
+    {
+        if (requested is { } r && Enum.IsDefined(r) && r != used)
+            _logger.Warn($"{r} layout model is not installed or could not be loaded; exporting with {used} instead.");
     }
 
     public async Task ExportAsync(
@@ -107,7 +221,7 @@ public sealed class MarkdownExportService : IMarkdownExportService
         if (err != null)
             throw new ArgumentException(err);
 
-        using var analyzer = BuildAnalyzer(options.Accelerator);
+        using var analyzer = BuildAnalyzer(options.Accelerator, options.LayoutArchitecture);
 
         AnnotationFile? annotationFile = null;
         if (options.IncludeAnnotations)
