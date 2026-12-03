@@ -1,6 +1,14 @@
 # Changelog
 
-## Unreleased
+## 0.100.0 — Screenshots stay one figure; nested-block fix (2026-12-03)
+
+- **A line detected twice inside its equation no longer reads twice** — `SuppressNestedBlocks`
+  (shared by all four analyzers) dropped a block contained in a larger one only when every edge
+  was within 2 pt of the outer box. That fails on wide boxes: PP-DocLayoutV4 (FP32) detected one
+  display-math line again inside its enclosing equation block, 2.1 pt past the outer left edge
+  across a 225 pt width (98.9 % inside), and rail read the line twice. A block now also counts as
+  nested when at least 95 % of its area lies inside a larger block. A `layout-probe` run over
+  25 PDFs × 6 pages (V4 and V3) is unchanged (#239).
 
 - **Screenshots stay one figure** — a layout model can read a screenshot of an app (a phone's
   settings screen, a dialog) as a page of its own: each label a text block, the form a table, the
