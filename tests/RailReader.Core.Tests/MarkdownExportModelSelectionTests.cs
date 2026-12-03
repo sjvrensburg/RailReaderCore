@@ -1,6 +1,7 @@
 using RailReader.Core.Models;
 using RailReader.Core.Services;
 using RailReader.Export;
+using RailReader.Renderer.Skia;
 using Xunit;
 
 namespace RailReader.Core.Tests;
@@ -58,5 +59,48 @@ public class MarkdownExportModelSelectionTests
         Assert.Equal(LayoutModelArchitecture.Heron, order[0]);
         Assert.Equal(order.Length, order.Distinct().Count());
         Assert.Equal(MarkdownExportService.AutomaticOrder.Order(), order.Order());
+    }
+
+    private sealed class WarnLog : ILogger
+    {
+        public readonly List<string> Warnings = [];
+        public void Debug(string message) { }
+        public void Info(string message) { }
+        public void Warn(string message) => Warnings.Add(message);
+        public void Error(string message, Exception? ex = null) { }
+    }
+
+    [Fact]
+    public void UnloadableModelIsSkippedNotThrown()
+    {
+        // V4 first in the order: a corrupt V4 file must fall through to the next model, not abort.
+        var bad = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllText(bad, "not an onnx model");
+            var log = new WarnLog();
+            var svc = new MarkdownExportService(new SkiaPdfServiceFactory(), log);
+            using var analyzer = svc.BuildAnalyzer(AcceleratorPreference.Cpu, null,
+                d => d == LayoutModelRegistry.PPDocLayoutV4Int8 || d == LayoutModelRegistry.PPDocLayoutV3 ? bad : null);
+            Assert.Null(analyzer); // both candidates on "disk" are unloadable, nothing else installed
+            Assert.Contains(log.Warnings, w => w.StartsWith(LayoutModelRegistry.PPDocLayoutV4Int8.DisplayName + " could not be loaded"));
+            Assert.Contains(log.Warnings, w => w.StartsWith(LayoutModelRegistry.PPDocLayoutV3.DisplayName + " could not be loaded"));
+            Assert.Contains(log.Warnings, w => w.StartsWith("No usable layout model"));
+        }
+        finally { File.Delete(bad); }
+    }
+
+    [Fact]
+    public void UndefinedArchitectureIsIgnored()
+    {
+        var bogus = (LayoutModelArchitecture)99;
+        Assert.Equal(MarkdownExportService.AutomaticOrder, MarkdownExportService.CandidateOrder(bogus));
+        Assert.Equal(LayoutModelRegistry.HeronInt8, Pick(bogus, LayoutModelRegistry.HeronInt8));
+
+        var log = new WarnLog();
+        using var analyzer = new MarkdownExportService(new SkiaPdfServiceFactory(), log)
+            .BuildAnalyzer(AcceleratorPreference.Cpu, bogus, _ => null);
+        Assert.Null(analyzer);
+        Assert.Contains(log.Warnings, w => w.StartsWith("Unknown layout model architecture (99)"));
     }
 }

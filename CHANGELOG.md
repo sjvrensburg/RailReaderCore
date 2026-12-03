@@ -13,8 +13,13 @@
     layout analysis at all. It now exports with Heron.
   - A model whose only file on disk is its GPU file (V4's or Heron's FP32) runs that file on the
     CPU.
+  - A model file that fails to load (corrupt, truncated, incompatible) is skipped with a warning
+    and the next model tried, so one bad V4 file cannot break an export that V3 or Heron can run.
+    An out-of-range `LayoutArchitecture` value is ignored with a warning.
   - With `Accelerator = Gpu`, each model's GPU file is tried before its CPU file, and the hook is
-    only installed once that file is found.
+    only installed once that file is found. The model order still outranks the accelerator: a GPU
+    request whose first installed model has no usable GPU file runs that model on the CPU, with
+    one warning saying why, rather than moving on to a later model that could use the GPU.
 
 ## 0.98.0 — PP-DocLayoutV4 layout analysis (2026-12-03)
 
