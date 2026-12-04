@@ -81,6 +81,14 @@ public sealed record AnalysisFailure(
 /// page that comes with its own char boxes never queues behind one that does not.
 /// </para>
 /// <para>
+/// <b>Layout first, for a model that predicts page geometry</b>
+/// (<see cref="LayoutModelCapabilities.ProvidesPageGeometry"/>, PP-DocLayoutV4). A page that needs
+/// OCR goes layout → OCR → layout: inference first, so the predicted quarter turn
+/// (<see cref="PageGeometry.ConfidentQuarterTurns"/>) can turn the pixmap upright for recognition
+/// (<see cref="RasterRotation"/>), then post-processing on the inference already run. Inference is
+/// done once either way, and a page with a text layer never goes near the OCR stage.
+/// </para>
+/// <para>
 /// The stages have no ordering guarantee between them: a layout-only request submitted second can
 /// complete first. Nothing downstream depends on order — every result carries its own
 /// (file, page, params) key, and the in-flight set admits one request per key at a time.
@@ -93,9 +101,18 @@ public sealed class AnalysisWorker : IDisposable
     /// request needing no OCR is written straight here by <see cref="Submit"/>.
     /// </summary>
     private readonly record struct LayoutJob(
-        AnalysisRequest Request, PageText? OcrText, List<BBox>? OcrLines, float OcrSkew);
+        AnalysisRequest Request, PageText? OcrText, List<BBox>? OcrLines, float OcrSkew,
+        PageAnalysis? Inferred = null, bool PendingOcr = false);
 
-    private readonly Channel<AnalysisRequest> _ocrChannel;
+    /// <summary>
+    /// A request bound for the OCR stage. <see cref="Inferred"/> is the layout inference already run
+    /// for it — set when the model predicts page geometry, so layout ran first — and
+    /// <see cref="QuarterTurns"/> the clockwise turns that geometry says read the page upright,
+    /// which recognition runs under (<see cref="RunOcr"/>).
+    /// </summary>
+    private readonly record struct OcrJob(AnalysisRequest Request, PageAnalysis? Inferred = null, int QuarterTurns = 0);
+
+    private readonly Channel<OcrJob> _ocrChannel;
     private readonly Channel<LayoutJob> _layoutChannel;
     private readonly Channel<AnalysisResult> _resultChannel;
     // Bounded, dropping the oldest: a host that drains Poll but predates PollFailure never reads
@@ -234,7 +251,7 @@ public sealed class AnalysisWorker : IDisposable
             : new XYCutPlusPlusResolver());
         _logger = logger ?? NullLogger.Instance;
         _marshaller = marshaller;
-        _ocrChannel = Channel.CreateUnbounded<AnalysisRequest>();
+        _ocrChannel = Channel.CreateUnbounded<OcrJob>();
         _layoutChannel = Channel.CreateUnbounded<LayoutJob>();
         _resultChannel = Channel.CreateUnbounded<AnalysisResult>();
 
@@ -334,8 +351,9 @@ public sealed class AnalysisWorker : IDisposable
 
         using (ocr)
         {
-            await foreach (var request in _ocrChannel.Reader.ReadAllAsync(ct))
+            await foreach (var ocrJob in _ocrChannel.Reader.ReadAllAsync(ct))
             {
+                var request = ocrJob.Request;
                 // Cheapest possible win, and the one the queue exists for: a scanned page whose
                 // document closed while it waited costs nothing at all.
                 if (Abandoned(request)) continue;
@@ -350,11 +368,12 @@ public sealed class AnalysisWorker : IDisposable
                 try
                 {
                     var (sx, sy) = MapScale(request);
-                    var (ocrText, ocrLines, ocrSkew) = RunOcr(ocr, request, request.CharBoxes, sx, sy, linked.Token);
+                    var (ocrText, ocrLines, ocrSkew) = RunOcr(ocr, request, request.CharBoxes, sx, sy, linked.Token,
+                        ocrJob.QuarterTurns);
                     // A pass that measured nothing leaves the request's own carried-forward angle
                     // standing, so this is the effective skew from here on either way.
                     job = new LayoutJob(request, ocrText, ocrLines,
-                        ocrLines is null ? request.OcrSkew : ocrSkew);
+                        ocrLines is null ? request.OcrSkew : ocrSkew, ocrJob.Inferred);
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested)
                 {
@@ -381,7 +400,7 @@ public sealed class AnalysisWorker : IDisposable
                     // outside it broke. Pass the request through unrecovered rather than dropping
                     // it: the page still deserves its layout analysis.
                     _logger.Error($"[Worker] OCR stage failed for page {request.Page}; analysing without it", ex);
-                    job = new LayoutJob(request, null, null, request.OcrSkew);
+                    job = new LayoutJob(request, null, null, request.OcrSkew, ocrJob.Inferred);
                 }
 
                 if (!_layoutChannel.Writer.TryWrite(job))
@@ -465,10 +484,31 @@ public sealed class AnalysisWorker : IDisposable
                     // honours the setting as it is *now*.
                     float skewTan = !DeskewEnabled || job.OcrSkew == 0f ? 0f : MathF.Tan(job.OcrSkew);
 
-                    _logger.Debug($"[Worker] Running analyzer for {Path.GetFileName(request.FilePath)} page {request.Page}...");
-                    var analysis = analyzer.RunAnalysis(
-                        request.RgbBytes, request.PxW, request.PxH, request.PageW, request.PageH,
-                        charBoxes, linked.Token);
+                    PageAnalysis analysis;
+                    if (job.Inferred is { } inferred)
+                    {
+                        analysis = inferred; // inference ran before OCR (layout-first routing)
+                    }
+                    else
+                    {
+                        _logger.Debug($"[Worker] Running analyzer for {Path.GetFileName(request.FilePath)} page {request.Page}...");
+                        analysis = analyzer.RunAnalysis(
+                            request.RgbBytes, request.PxW, request.PxH, request.PageW, request.PageH,
+                            charBoxes, linked.Token);
+                    }
+
+                    if (job.PendingOcr)
+                    {
+                        // Layout-first: the model's page geometry says which way up the page is,
+                        // so recognition runs on it turned upright rather than reading sideways
+                        // lines. Post-processing waits for the recovered text (it consumes it).
+                        int turns = analysis.Geometry?.ConfidentQuarterTurns() ?? 0;
+                        if (turns != 0)
+                            _logger.Debug($"[Worker] Page {request.Page}: model reads the page {turns * 90}° clockwise; OCR runs turned upright");
+                        if (!_ocrChannel.Writer.TryWrite(new OcrJob(request, analysis, turns)))
+                            ReleaseInFlight(request); // shutting down
+                        continue;
+                    }
 
                     // Pipeline: assign reading order → trim overlaps + detect lines.
                     _readingOrder.AssignOrder(analysis.Blocks, analysis.PageWidth, analysis.PageHeight,
@@ -478,7 +518,7 @@ public sealed class AnalysisWorker : IDisposable
                         analysis.Blocks, request.RgbBytes, request.PxW, request.PxH,
                         mapScaleX, mapScaleY, charBoxes, request.Params.TableRowReading,
                         request.Params.CellNavigation, job.OcrLines, request.Rulings, _tuning, skewTan,
-                        request.RasterImages, BlockPostProcessor.FigureClassId(Capabilities));
+                        request.RasterImages, BlockPostProcessor.FigureClassId(Capabilities), analysis.Geometry);
 
                     _logger.Debug($"[Worker] Page {request.Page}: {analysis.Blocks.Count} blocks detected");
 
@@ -521,9 +561,14 @@ public sealed class AnalysisWorker : IDisposable
     /// and re-gated on a later request without paying for recognition twice.
     /// </para>
     /// </summary>
+    /// <param name="quarterTurns">
+    /// Clockwise quarter turns to apply to the pixmap before recognition (the page's upright
+    /// orientation, from the layout model's geometry); the result is mapped back onto the
+    /// unturned pixmap, char boxes carrying the matching sideways glyph angle.
+    /// </param>
     private (PageText? Text, List<BBox>? Lines, float Skew) RunOcr(
         IOcrService? ocr, AnalysisRequest request, IReadOnlyList<CharBox>? charBoxes,
-        float mapScaleX, float mapScaleY, CancellationToken ct)
+        float mapScaleX, float mapScaleY, CancellationToken ct, int quarterTurns = 0)
     {
         var mode = OcrMode;
         if (ocr is null || mode == OcrMode.Off || charBoxes is { Count: > 0 })
@@ -531,7 +576,16 @@ public sealed class AnalysisWorker : IDisposable
 
         try
         {
-            var page = ocr.Recognize(request.RgbBytes, request.PxW, request.PxH, mode, ct);
+            OcrPage page;
+            if (quarterTurns == 0)
+            {
+                page = ocr.Recognize(request.RgbBytes, request.PxW, request.PxH, mode, ct);
+            }
+            else
+            {
+                var (rgb, w, h) = RasterRotation.RotateClockwise(request.RgbBytes, request.PxW, request.PxH, quarterTurns);
+                page = RasterRotation.UnrotateOcr(ocr.Recognize(rgb, w, h, mode, ct), quarterTurns, request.PxW, request.PxH);
+            }
             if (page.Lines.Count == 0) return (null, null, 0f);
 
             var (text, lines, skew) = OcrPageMapper.ToPageSpace(page, mapScaleX, mapScaleY);
@@ -592,9 +646,18 @@ public sealed class AnalysisWorker : IDisposable
         // handed back has char boxes and takes the direct route either way.
         bool needsOcr = _ocrTask is not null && request.CharBoxes is not { Count: > 0 };
 
-        bool written = needsOcr
-            ? _ocrChannel.Writer.TryWrite(request)
-            : _layoutChannel.Writer.TryWrite(new LayoutJob(request, null, null, request.OcrSkew));
+        // A model that predicts page geometry knows which way up a scanned page is, and OCR of a
+        // sideways page recognises the lines sideways: run its inference first, then OCR the page
+        // turned upright, then post-process. The scanned page pays one layout pass of latency
+        // before recognition (well under a second, against seconds of OCR); pages with a text
+        // layer are routed exactly as before.
+        bool layoutFirst = needsOcr && Capabilities.ProvidesPageGeometry && OcrMode != OcrMode.Off;
+
+        bool written = layoutFirst
+            ? _layoutChannel.Writer.TryWrite(new LayoutJob(request, null, null, request.OcrSkew, PendingOcr: true))
+            : needsOcr
+                ? _ocrChannel.Writer.TryWrite(new OcrJob(request))
+                : _layoutChannel.Writer.TryWrite(new LayoutJob(request, null, null, request.OcrSkew));
 
         if (!written)
         {

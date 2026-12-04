@@ -191,7 +191,14 @@ Model-dependent (manual, before release; not CI — no model in CI today):
   the likeliest place for regressions in rail behaviour.
 - `tools/order-eval` against V4 (it already measures resolvers vs V3 order).
 
-## 7. Deferred — `warp_params` and page geometry
+## 7. `warp_params` and page geometry
+
+> **Done (2026-12-04, `feat/v4-page-geometry`)** — `PageAnalysis.Geometry`, quarter-turn
+> `UprightTurns` seeding, layout-first OCR of a turned scan, and straightened VLM crops in
+> Markdown export (`RectifyPages`, PaddleX's gate). The quad-angle skew estimate below is still
+> open. The first INT8 had quantized the geometry head; republished as
+> `PP-DocLayoutV4-int8-v2.onnx`. See CLAUDE.md, "Page geometry". The original deferral note
+> follows.
 
 V4 predicts a page roll quadrant (correct at 90° in the probe), residual roll,
 shear and keystone. Candidate consumers, each its own change with a measured

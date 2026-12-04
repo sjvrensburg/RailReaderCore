@@ -26,5 +26,5 @@ public static class PPDocLayoutV4Roles
     public static IReadOnlyList<LayoutClassDescriptor> Classes => PPDocLayoutV3Roles.Classes;
 
     public static LayoutModelCapabilities Capabilities { get; } =
-        new(InputSize, Classes, ProvidesReadingOrder: true);
+        new(InputSize, Classes, ProvidesReadingOrder: true) { ProvidesPageGeometry = true };
 }

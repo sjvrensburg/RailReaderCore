@@ -337,7 +337,7 @@ public sealed class MarkdownExportService : IMarkdownExportService
         {
             await RunVlmForPage(
                 pdf, pageIdx, pageW, pageH, blocks,
-                vlmEndpoint, options, vlmResults, figurePaths, vlmTally, ct);
+                vlmEndpoint, options, vlmResults, figurePaths, vlmTally, ct, analysis.Geometry);
         }
 
         var pageAnnotations = ExtractPageAnnotations(annotationFile, pageIdx, options);
@@ -402,7 +402,8 @@ public sealed class MarkdownExportService : IMarkdownExportService
         Dictionary<int, PageMarkdownBuilder.VlmBlockResult> vlmResults,
         Dictionary<int, string> figurePaths,
         VlmTally tally,
-        CancellationToken ct)
+        CancellationToken ct,
+        PageGeometry? geometry = null)
     {
         var vlmTargets = new List<(int Index, LayoutBlock Block, VlmService.BlockAction Action)>();
         for (int i = 0; i < blocks.Count; i++)
@@ -435,7 +436,16 @@ public sealed class MarkdownExportService : IMarkdownExportService
         {
             // Pass each block's UprightTurns so sideways tables/text reach the VLM upright.
             var turns = vlmTargets.Select(t => t.Block.UprightTurns).ToList();
-            pngs = BlockCropRenderer.RenderBlocksAsPng(pdf, pageIdx, bboxes, pageW, pageH, 300, turns);
+            // A significantly tilted or keystoned page (photographed scan) is straightened per block
+            // when asked; a bare quarter turn is already in the UprightTurns above.
+            var rectification = options.RectifyPages
+                ? PageRectifier.Plan(geometry, pageW, pageH, options.RectificationGate)?.Homography
+                : null;
+            if (rectification is not null)
+                _logger.Info($"[Export] Page {pageIdx + 1}: straightening block crops (roll {geometry!.Roll:F1}°, "
+                    + $"shear {geometry.Shear:F1}°, kx {geometry.Kx:F3}, ky {geometry.Ky:F3})");
+            pngs = BlockCropRenderer.RenderBlocksAsPng(pdf, pageIdx, bboxes, pageW, pageH, 300, turns,
+                pageRectification: rectification, quads: vlmTargets.Select(t => t.Block.Quad).ToList());
         }
         catch (Exception ex)
         {
