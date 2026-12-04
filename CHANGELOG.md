@@ -1,5 +1,45 @@
 # Changelog
 
+## 0.101.0 — PP-DocLayoutV4 page geometry: upright OCR, straightened crops (2026-12-04)
+
+- **Page geometry from PP-DocLayoutV4** — the model's `warp_params` output (page roll, quadrant
+  confidence, shear, keystone) is now read into `PageAnalysis.Geometry` (new `PageGeometry`),
+  advertised by `LayoutModelCapabilities.ProvidesPageGeometry`. Measured on synthetic distortions
+  (`tools/v4-probe/rectify.py`): quarter turns are exact; 75–85 % of roll and shear is removed;
+  keystone is not recovered on digital pages. Three consumers:
+  - **Sideways pages** — `BlockPostProcessor` seeds every block's `UprightTurns` from a confident
+    quarter turn before `OrientationDetector` runs. A block's own glyphs still decide it, and a
+    text layer that reads another way overall vetoes the seed. A sideways scan's blocks are now
+    marked to be read turned, with no text layer needed.
+  - **Turned scans are OCR'd upright** — with a model that provides geometry, `AnalysisWorker`
+    runs a page with no text layer through layout *first*, recognises it turned upright
+    (`RasterRotation`) and maps the result back with sideways glyph angles. Layout inference
+    still runs once. On the sideways-scan fixture the recovered text now comes out in reading
+    order (the heading came last and two lines swapped before) and every glyph reports its angle.
+  - **Straightened VLM crops in Markdown export** — `PageRectifier` ports PaddleX's
+    `page_rectify.py` (PaddleOCR-VL-1.8): the same homography, gate (`RectificationGate`:
+    confidence ≥ 0.9, ≥ 2° residual roll, shear or keystone) and degeneracy floor.
+    `MarkdownExportOptions.RectifyPages` (off by default, as upstream) straightens each block's
+    crop with it; `BlockCropRenderer` gains `pageRectification` and `quad` parameters (with one,
+    `uprightTurns` is relative to the page's turn: `PageCorrection.TurnsAfter`). The live viewer
+    is not straightened.
+  - New public helpers: `Homography`, `PageRectifier`, `PageCorrection`, `RectificationGate`,
+    `RasterRotation`.
+- **PP-DocLayoutV4 INT8 v2** — the first published INT8 quantized every `Conv`, not only the
+  backbone as documented, including the four of the page-geometry head, and read roll/shear as
+  ≈ 0 on pages tilted 2–8°. `PP-DocLayoutV4-int8-v2.onnx` keeps those four in FP32: detections
+  and reading order are bit-identical to the first file, geometry matches FP32. It is published
+  beside the original (which earlier releases pin by hash and still download) and saved under
+  the same local name. `LayoutModelRegistry.PPDocLayoutV4Int8` points at it (SHA-256
+  `1fb0d383…`, ~64 MB); the old hash is listed in the new
+  `LayoutModelDescriptor.SupersededSha256s` so a host can offer the update, and
+  `download-model.sh v4-int8` replaces an old copy (verifying the new one first).
+- A block trimmed by `ResolveVerticalOverlaps` now drops its `Quad`, which described the old box.
+- `tools/v4-probe`: `rectify.py`, `warp_real.py`; `quant_v4.py` excludes the geometry head
+  (`--with-deform` for the old recipe); `hf_publish.py` refuses to overwrite a published file.
+
+Additive API only.
+
 ## 0.100.0 — Screenshots stay one figure; nested-block fix (2026-12-03)
 
 - **A line detected twice inside its equation no longer reads twice** — `SuppressNestedBlocks`
