@@ -203,6 +203,16 @@ public class PageGeometryTests
             [.. line.Chars!, .. line.Chars!, .. line.Chars!]));
     }
 
+    [Fact]
+    public void A_blocks_turns_after_the_page_correction_are_relative_to_it()
+    {
+        var turnedPage = new PageCorrection(1, Homography.Identity);
+        Assert.Equal(0, turnedPage.TurnsAfter(1));   // turns with its page
+        Assert.Equal(3, turnedPage.TurnsAfter(0));   // upright on a turned page
+        Assert.Equal(1, new PageCorrection(0, Homography.Identity).TurnsAfter(1)); // sideways table, upright page
+        Assert.Equal(2, new PageCorrection(3, Homography.Identity).TurnsAfter(1));
+    }
+
     // --- Seeding block orientation from the page ---
 
     private static List<LayoutBlock> Blocks() =>
@@ -229,6 +239,28 @@ public class PageGeometryTests
             BlockPostProcessor.SeedPageTurns(blocks, g);
             Assert.Equal([0, 0, 3], blocks.Select(b => b.UprightTurns));
         }
+    }
+
+    private static List<CharBox> Glyphs(float angle, int n = 12) =>
+        Enumerable.Range(0, n).Select(i => new CharBox(i, 10 + i * 8, 20, 17 + i * 8, 32) with { Angle = angle }).ToList();
+
+    [Fact]
+    public void A_text_layer_reading_another_way_vetoes_the_seed()
+    {
+        // An upright text layer outvotes the model's turn, so the page number and figure (too
+        // small, or skipped, for a vote of their own) are not left sideways.
+        var blocks = Blocks();
+        BlockPostProcessor.SeedPageTurns(blocks, Geo(90), Glyphs(0));
+        Assert.Equal([0, 0, 3], blocks.Select(b => b.UprightTurns));
+    }
+
+    [Fact]
+    public void A_text_layer_agreeing_with_the_model_keeps_the_seed()
+    {
+        // Sideways glyphs (displayed at 270°, as OCR of a turned scan reports them) agree.
+        var blocks = Blocks();
+        BlockPostProcessor.SeedPageTurns(blocks, Geo(90), Glyphs(270));
+        Assert.Equal([1, 1, 3], blocks.Select(b => b.UprightTurns));
     }
 
     [Fact]
@@ -407,6 +439,13 @@ public class PageGeometryTests
             Assert.InRange(straight!.Width, 650, 670);
             Assert.InRange(straight.Height, 80, 96);
             Assert.True(RedRun(straight) > 0.85, $"red run {RedRun(straight):0.00}");
+
+            // A block that reads a turn away from its (upright, tilted) page is turned after
+            // straightening: uprightTurns is relative to the page correction.
+            using var turned = BlockCropRenderer.RenderBlockAsBitmap(pdf, 0, box, W, H, 144,
+                uprightTurns: 1, pageRectification: h, quad: quad);
+            Assert.NotNull(turned);
+            Assert.Equal((straight.Height, straight.Width), (turned!.Width, turned.Height));
         }
         finally { try { File.Delete(path); } catch { } }
 

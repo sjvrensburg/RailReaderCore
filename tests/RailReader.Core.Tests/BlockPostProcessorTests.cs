@@ -26,6 +26,25 @@ public class BlockPostProcessorTests
     }
 
     [Fact]
+    public void ResolveVerticalOverlaps_DropsTheQuadOfATrimmedBlock()
+    {
+        // The outline described the untrimmed box; a rectified crop built from it would bring
+        // back the overlap the trim removed.
+        static BlockQuad QuadOf(BBox b) => new(new(b.X, b.Y), new(b.X + b.W, b.Y), new(b.X + b.W, b.Y + b.H), new(b.X, b.Y + b.H));
+        var a = Block(0, 0, 100, 50, order: 0);
+        var b = Block(0, 40, 100, 50, order: 1);
+        a.Quad = QuadOf(a.BBox);
+        b.Quad = QuadOf(b.BBox);
+        var blocks = new List<LayoutBlock> { a, b };
+
+        BlockPostProcessor.ResolveVerticalOverlaps(blocks);
+
+        Assert.Equal(50f, blocks[1].BBox.Y);
+        Assert.Null(blocks[1].Quad);
+        Assert.NotNull(blocks[0].Quad);
+    }
+
+    [Fact]
     public void ResolveVerticalOverlaps_LeavesNonOverlappingAlone()
     {
         var blocks = new List<LayoutBlock>
