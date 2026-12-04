@@ -11,7 +11,7 @@ Usage: python -I hf_publish.py out/PP-DocLayoutV4.onnx out/v4_int8_conv_nodeform
        python -I hf_publish.py --int8-only out/v4_int8_conv_nodeform.onnx
 """
 import hashlib, os, sys
-from huggingface_hub import create_repo, upload_file
+from huggingface_hub import HfApi, create_repo, upload_file
 
 BASE = "PaddlePaddle/PP-DocLayoutV4_safetensors"
 BASE_REV = "129c3f7aa406953441d56d443ac6883733d69f24"
@@ -156,6 +156,12 @@ def publish(repo, src, dst, title, tags, body):
     sha, size = sha256(src), os.path.getsize(src)
     print(f"{repo}: {dst} {size/1e6:.0f} MB sha256 {sha}")
     create_repo(repo, repo_type="model", exist_ok=True, private=False)
+    # Released clients download from resolve/main and pin the SHA-256, so a published file is
+    # never overwritten with different bytes: publish a new file name instead.
+    published = [f for f in HfApi().get_paths_info(repo, [dst], repo_type="model") if getattr(f, "lfs", None)]
+    if published and published[0].lfs.sha256 != sha:
+        sys.exit(f"{repo}/{dst} is already published with sha256 {published[0].lfs.sha256}; "
+                 "refusing to overwrite it (released clients pin that hash). Use a new file name.")
     upload_file(path_or_fileobj=card(title, tags, body, sha, size).encode(), path_in_repo="README.md",
                 repo_id=repo, repo_type="model", commit_message="Model card")
     upload_file(path_or_fileobj=src, path_in_repo=dst, repo_id=repo, repo_type="model",

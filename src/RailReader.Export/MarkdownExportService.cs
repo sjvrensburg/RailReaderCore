@@ -438,12 +438,18 @@ public sealed class MarkdownExportService : IMarkdownExportService
             var turns = vlmTargets.Select(t => t.Block.UprightTurns).ToList();
             // A significantly tilted or keystoned page (photographed scan) is straightened per block
             // when asked; a bare quarter turn is already in the UprightTurns above.
-            var rectification = options.RectifyPages
-                ? PageRectifier.Plan(geometry, pageW, pageH, options.RectificationGate)?.Homography
+            var correction = options.RectifyPages
+                ? PageRectifier.Plan(geometry, pageW, pageH, options.RectificationGate)
                 : null;
+            var rectification = correction?.Homography;
             if (rectification is not null)
+            {
                 _logger.Info($"[Export] Page {pageIdx + 1}: straightening block crops (roll {geometry!.Roll:F1}°, "
                     + $"shear {geometry.Shear:F1}°, kx {geometry.Kx:F3}, ky {geometry.Ky:F3})");
+                // The homography turns the whole page; each block then needs only what it reads
+                // differently from the page (a sideways table on a tilted page).
+                turns = turns.Select(correction!.TurnsAfter).ToList();
+            }
             pngs = BlockCropRenderer.RenderBlocksAsPng(pdf, pageIdx, bboxes, pageW, pageH, 300, turns,
                 pageRectification: rectification, quads: vlmTargets.Select(t => t.Block.Quad).ToList());
         }

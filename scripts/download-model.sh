@@ -144,7 +144,6 @@ download_v4_int8() {
     if [ -f "$path" ]; then
         if [ "$(sha256sum "$path" | cut -d' ' -f1)" = "6aba7c07184817d66abe2677ee0f59b67751a8da5ff9b41acc075f19719f9b07" ]; then
             echo "Replacing the first PP-DocLayoutV4 INT8 at $path (its page geometry was quantized away)..."
-            rm -f "$path"
         else
             echo "PP-DocLayoutV4 INT8 already exists at $path"
             return
@@ -152,8 +151,10 @@ download_v4_int8() {
     fi
     local url="${V4_INT8_ONNX_URL:-https://huggingface.co/stefanj0/PP-DocLayoutV4-int8-onnx/resolve/main/PP-DocLayoutV4-int8-v2.onnx}"
     echo "Downloading PP-DocLayoutV4-int8.onnx (~64 MB)..."
-    curl -fL -o "$path" "$url"
-    verify_sha256 "$path" 1fb0d383267d168e4ce2d7970ad56264517d5538d149d24440f27cdbe01bd186
+    # Into a temporary name first, so a failed download never costs a working (first) INT8.
+    curl -fL -o "$path.part" "$url"
+    verify_sha256 "$path.part" 1fb0d383267d168e4ce2d7970ad56264517d5538d149d24440f27cdbe01bd186
+    mv -f "$path.part" "$path"
     echo "Downloaded to $path ($(du -h "$path" | cut -f1))"
 }
 

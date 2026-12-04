@@ -38,6 +38,14 @@ public sealed record RectificationGate(
 public sealed record PageCorrection(int QuarterTurns, Homography? Homography)
 {
     public bool IsQuarterTurnOnly => Homography is null;
+
+    /// <summary>
+    /// The clockwise quarter turns a block with <paramref name="blockUprightTurns"/>
+    /// (<see cref="LayoutBlock.UprightTurns"/>) still needs once this correction has turned the
+    /// page by <see cref="QuarterTurns"/>: 0 for a block that turns with its page, non-zero for one
+    /// that reads differently from it (a sideways table on an upright but tilted page).
+    /// </summary>
+    public int TurnsAfter(int blockUprightTurns) => (((blockUprightTurns - QuarterTurns) % 4) + 4) % 4;
 }
 
 /// <summary>

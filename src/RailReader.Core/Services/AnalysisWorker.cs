@@ -506,7 +506,7 @@ public sealed class AnalysisWorker : IDisposable
                         if (turns != 0)
                             _logger.Debug($"[Worker] Page {request.Page}: model reads the page {turns * 90}° clockwise; OCR runs turned upright");
                         if (!_ocrChannel.Writer.TryWrite(new OcrJob(request, analysis, turns)))
-                            ReleaseInFlight(request); // shutting down
+                            Fail(request, _layoutStartupFailure); // shutting down: tell the host, as the OCR stage does
                         continue;
                     }
 
@@ -650,8 +650,10 @@ public sealed class AnalysisWorker : IDisposable
         // sideways page recognises the lines sideways: run its inference first, then OCR the page
         // turned upright, then post-process. The scanned page pays one layout pass of latency
         // before recognition (well under a second, against seconds of OCR); pages with a text
-        // layer are routed exactly as before.
-        bool layoutFirst = needsOcr && Capabilities.ProvidesPageGeometry && OcrMode != OcrMode.Off;
+        // layer are routed exactly as before. Like needsOcr, this ignores the current OcrMode: a
+        // request queued while OCR is off must still be recognised turned upright if the mode is
+        // switched on before the OCR stage reaches it (recovered text is never re-recognised).
+        bool layoutFirst = needsOcr && Capabilities.ProvidesPageGeometry;
 
         bool written = layoutFirst
             ? _layoutChannel.Writer.TryWrite(new LayoutJob(request, null, null, request.OcrSkew, PendingOcr: true))

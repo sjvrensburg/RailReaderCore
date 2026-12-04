@@ -38,8 +38,10 @@ public static class BlockCropRenderer
     /// <param name="pageRectification">
     /// The page's rectifying homography (<see cref="PageCorrection.Homography"/> from
     /// <see cref="PageRectifier.Plan"/>), or null for a plain crop. When set the crop is the block
-    /// rectified — straightened and de-keystoned — and <paramref name="uprightTurns"/> is ignored,
-    /// since the homography includes the page's quarter turn. A bare quarter turn
+    /// rectified — straightened and de-keystoned — and <paramref name="uprightTurns"/> is applied to
+    /// the rectified crop, so it must be relative to the page's quarter turn the homography already
+    /// includes (<see cref="PageCorrection.TurnsAfter"/>): 0 for a block that turns with its page,
+    /// non-zero for one that reads differently (a sideways table on a tilted page). A bare quarter turn
     /// (<see cref="PageCorrection.IsQuarterTurnOnly"/>) is not passed here: post-processing has
     /// already seeded it into every block's <see cref="LayoutBlock.UprightTurns"/>.
     /// </param>
@@ -75,7 +77,7 @@ public static class BlockCropRenderer
                 && RenderRectified(quad ?? BlockQuad.FromBBox(blockBBox), h, dpi / 72.0, pageW, pageH,
                     region => SourceRegion(pdf.RenderRegionPixmap(pageIndex, region, dpi / 72.0, viewRotation),
                         region, pageW, pageH, dpi / 72.0)) is { } rectified)
-                return rectified;
+                return TurnUpright(rectified, uprightTurns);
             var region = PaddedRegion(blockBBox);
             if (ClampedArea(region, pageW, pageH) <= 0) return null;
             var pixmap = pdf.RenderRegionPixmap(pageIndex, region, dpi / 72.0, viewRotation);
@@ -102,7 +104,9 @@ public static class BlockCropRenderer
     /// <param name="pageHeight">Unused; see <see cref="RenderBlockAsPng"/>.</param>
     /// <param name="pageRectification">
     /// The page's rectifying homography, or null for plain crops; see <see cref="RenderBlockAsPng"/>.
-    /// A block whose rectified crop degenerates gets its plain crop instead.
+    /// A block whose rectified crop degenerates or fails gets its plain crop instead. With it set,
+    /// <paramref name="uprightTurns"/> are relative to the page's quarter turn
+    /// (<see cref="PageCorrection.TurnsAfter"/>).
     /// </param>
     /// <param name="quads">Each block's outline (<see cref="LayoutBlock.Quad"/>), in input order, used
     /// with <paramref name="pageRectification"/>; a missing or null entry uses the box's corners.</param>
@@ -153,15 +157,24 @@ public static class BlockCropRenderer
                 {
                     var quad = quads is not null && i < quads.Count && quads[i] is { } q
                         ? q : BlockQuad.FromBBox(blockBBoxes[i]);
-                    using var rectified = RenderRectified(quad, h, scale, pageW, pageH, region =>
-                        page is { } whole
-                            ? SourceRegion(PdfRegionRendering.CropPagePixmap(whole, region, pageW, pageH), region,
-                                pageW, pageH, Math.Min(whole.Width / pageW, whole.Height / pageH))
-                            : SourceRegion(pdf.RenderRegionPixmap(pageIndex, region, scale, viewRotation), region,
-                                pageW, pageH, scale));
+                    SKBitmap? rectified;
+                    try
+                    {
+                        rectified = RenderRectified(quad, h, scale, pageW, pageH, region =>
+                            page is { } whole
+                                ? SourceRegion(PdfRegionRendering.CropPagePixmap(whole, region, pageW, pageH), region,
+                                    pageW, pageH, Math.Min(whole.Width / pageW, whole.Height / pageH))
+                                : SourceRegion(pdf.RenderRegionPixmap(pageIndex, region, scale, viewRotation), region,
+                                    pageW, pageH, scale));
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        rectified = null; // the plain crop below, as for a degenerate outline
+                    }
                     if (rectified is not null)
                     {
-                        results.Add(EncodePng(rectified));
+                        using var upright = TurnUpright(rectified, turns);
+                        results.Add(EncodePng(upright));
                         continue;
                     }
                 }
@@ -328,6 +341,15 @@ public static class BlockCropRenderer
         var bitmap = FromPackedRgb(pixmap.RgbBytes, pixmap.Width, pixmap.Height);
         // Rotated-text block: turn the crop upright so the VLM (and any exported figure) sees
         // readable text instead of sideways glyphs.
+        int q = ViewRotationMath.Normalize(uprightTurns);
+        if (q == 0) return bitmap;
+        using (bitmap)
+            return RotateBitmap(bitmap, q);
+    }
+
+    /// <summary><paramref name="bitmap"/> turned <paramref name="uprightTurns"/> quarter-turns clockwise; takes ownership of it.</summary>
+    private static SKBitmap TurnUpright(SKBitmap bitmap, int uprightTurns)
+    {
         int q = ViewRotationMath.Normalize(uprightTurns);
         if (q == 0) return bitmap;
         using (bitmap)
