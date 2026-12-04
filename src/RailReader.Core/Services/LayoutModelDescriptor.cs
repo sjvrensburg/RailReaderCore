@@ -42,4 +42,12 @@ public sealed record LayoutModelDescriptor(
     bool ProvidesReadingOrder,
     bool Quantized = false,
     int ApproxSizeMb = 0,
-    string? Sha256 = null);
+    string? Sha256 = null)
+{
+    /// <summary>
+    /// SHA-256s of earlier files published under <see cref="FileName"/> that the current one
+    /// supersedes. Only downloads are verified, so an install that fetched an earlier file keeps it;
+    /// a host that finds one of these hashes on disk can offer the update. Empty for most models.
+    /// </summary>
+    public IReadOnlyList<string> SupersededSha256s { get; init; } = [];
+}

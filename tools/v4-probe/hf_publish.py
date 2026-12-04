@@ -1,9 +1,14 @@
 #!/usr/bin/env python3
 """Publish the PP-DocLayoutV4 ONNX exports used by RailReaderCore:
-  stefanj0/PP-DocLayoutV4-ONNX       -> PP-DocLayoutV4.onnx       (FP32, export_v4.py)
-  stefanj0/PP-DocLayoutV4-int8-onnx  -> PP-DocLayoutV4-int8.onnx  (backbone Conv INT8, quant_v4.py)
+  stefanj0/PP-DocLayoutV4-ONNX       -> PP-DocLayoutV4.onnx          (FP32, export_v4.py)
+  stefanj0/PP-DocLayoutV4-int8-onnx  -> PP-DocLayoutV4-int8-v2.onnx  (Conv INT8 minus the geometry head, quant_v4.py)
 
-Usage: python -I hf_publish.py out/PP-DocLayoutV4.onnx out/PP-DocLayoutV4-int8.onnx
+The first INT8 file (PP-DocLayoutV4-int8.onnx, which also quantized the geometry head and so lost
+warp_params' fine geometry) stays in the repo untouched: released RailReaderCore versions download it
+from resolve/main and pin its SHA-256, so it must never be overwritten.
+
+Usage: python -I hf_publish.py out/PP-DocLayoutV4.onnx out/v4_int8_conv_nodeform.onnx
+       python -I hf_publish.py --int8-only out/v4_int8_conv_nodeform.onnx
 """
 import hashlib, os, sys
 from huggingface_hub import create_repo, upload_file
@@ -96,10 +101,18 @@ reading order (D²RO) and page-geometry (roll / shear / keystone) estimation.
   is a TopK over near-tied encoder scores, which FP16 rounding reorders."""
 
 INT8_BODY = """Static **INT8** ONNX quantization of PP-DocLayoutV4 (PaddleOCR-VL-1.8's layout model):
-only the CNN backbone `Conv` ops are quantized (QDQ, per-channel weights QInt8, activations
-QUInt8, MinMax calibration on 24 real academic pages); the hybrid encoder, transformer decoder
-and reading-order / geometry heads stay FP32. FP32 export:
+every `Conv` is quantized (backbone, encoder and the input projections; QDQ, per-channel weights
+QInt8, activations QUInt8, MinMax calibration on 24 real academic pages) **except the four of the
+page-geometry head**; attention, the transformer decoder and the reading-order heads (MatMul)
+stay FP32. FP32 export:
 [stefanj0/PP-DocLayoutV4-ONNX](https://huggingface.co/stefanj0/PP-DocLayoutV4-ONNX).
+
+## Files
+
+| file | use |
+|---|---|
+| `PP-DocLayoutV4-int8-v2.onnx` | **current.** Geometry head left in FP32: `warp_params` matches FP32. |
+| `PP-DocLayoutV4-int8.onnx` | first release (2026-12-03), kept for clients pinned to its hash. Also quantized the geometry head, which calibration (upright pages only) collapsed: roll/shear read ~0 for pages tilted 2–8° (quarter turns survive). Every other output is **bit-identical** to v2. |
 
 ## Validation
 
@@ -113,7 +126,21 @@ not labelled mAP):
 | pages with < 90 % recall | 3 / 40 |
 | reading order identical to FP32 | 40 / 40 pages |
 | non-finite outputs | 0 |
-| speed-up vs FP32 (AVX-VNNI CPU, i7-12700H, 4 threads) | 1.86× |
+| speed-up vs FP32 (AVX-VNNI CPU, i7-12700H, 4 threads) | 1.7–1.9× |
+| `warp_params` vs FP32, upright pages, max abs diff | roll 0.14°, shear 0.56°, kx/ky 0.003 |
+
+Page rectification with PaddleX's `page_rectify` from the predicted `warp_params` (16 pages,
+synthetic distortion, worst grid-line tilt left after correction, median):
+
+| distortion | none | FP32 | this INT8 (v2) | first INT8 |
+|---|---|---|---|---|
+| rotated 3° / 8° | 3.0° / 8.0° | 0.63° / 0.98° | 0.75° / 1.29° | 3.13° / 7.52° |
+| shear 8° | 8.0° | 2.46° | 2.77° | 5.65° |
+| tilt + shear + keystone | 7.5° | 1.51° | 1.67° | 5.01° |
+| quarter turns | — | 16/16 | 16/16 | 16/16 |
+
+Keystone on these digital pages is barely recovered by any of them (the head was trained on
+photographs).
 
 ## Recipe
 
@@ -121,7 +148,8 @@ not labelled mAP):
 quantize_static(pre_processed_fp32, out, calibration_reader,
     quant_format=QuantFormat.QDQ, per_channel=True,
     activation_type=QuantType.QUInt8, weight_type=QuantType.QInt8,
-    calibrate_method=CalibrationMethod.MinMax, op_types_to_quantize=["Conv"])
+    calibrate_method=CalibrationMethod.MinMax, op_types_to_quantize=["Conv"],
+    nodes_to_exclude=[f"/m/model/deform_head/body.{i}/Conv" for i in (0, 2, 4, 6)])
 ```"""
 
 def publish(repo, src, dst, title, tags, body):
@@ -135,9 +163,10 @@ def publish(repo, src, dst, title, tags, body):
     print(f"  https://huggingface.co/{repo}/resolve/main/{dst}")
 
 if __name__ == "__main__":
-    fp32, int8 = sys.argv[1], sys.argv[2]
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
     common = ["document-layout-analysis", "object-detection", "reading-order", "onnx", "pp-doclayout", "PaddleOCR"]
-    publish("stefanj0/PP-DocLayoutV4-ONNX", fp32, "PP-DocLayoutV4.onnx",
-            "PP-DocLayoutV4 (ONNX, FP32)", common, FP32_BODY)
-    publish("stefanj0/PP-DocLayoutV4-int8-onnx", int8, "PP-DocLayoutV4-int8.onnx",
-            "PP-DocLayoutV4 — backbone-only INT8 (ONNX)", common + ["int8", "quantized"], INT8_BODY)
+    if "--int8-only" not in sys.argv:
+        publish("stefanj0/PP-DocLayoutV4-ONNX", args.pop(0), "PP-DocLayoutV4.onnx",
+                "PP-DocLayoutV4 (ONNX, FP32)", common, FP32_BODY)
+    publish("stefanj0/PP-DocLayoutV4-int8-onnx", args[0], "PP-DocLayoutV4-int8-v2.onnx",
+            "PP-DocLayoutV4 — Conv INT8 (ONNX)", common + ["int8", "quantized"], INT8_BODY)
