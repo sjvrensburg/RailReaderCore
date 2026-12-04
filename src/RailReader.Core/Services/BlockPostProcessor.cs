@@ -24,6 +24,11 @@ public static class BlockPostProcessor
     /// </param>
     /// <param name="figureClassId">The model's class id for a figure, for such a merged block; see
     /// <see cref="FigureClassId"/>.</param>
+    /// <param name="geometry">
+    /// The page deformation the layout model predicted (<see cref="PageAnalysis.Geometry"/>), or
+    /// null. When it confidently says the whole page is turned, every block starts out with that
+    /// many <see cref="LayoutBlock.UprightTurns"/> (see <see cref="SeedPageTurns"/>).
+    /// </param>
     /// <param name="skewTan">
     /// Tangent of the page's text-baseline skew, or 0 for none. Only line grouping consumes
     /// it — block geometry, orientation and every value this method returns stay in the same
@@ -44,7 +49,8 @@ public static class BlockPostProcessor
         LineDetectionTuning? tuning = null,
         float skewTan = 0f,
         IReadOnlyList<BBox>? rasterImages = null,
-        int figureClassId = -1)
+        int figureClassId = -1,
+        PageGeometry? geometry = null)
     {
         // First, so a screenshot read as an app's widgets is one figure before anything trims,
         // orients or splits those widgets into lines (see ScreenshotCollapse). It depends only on
@@ -59,10 +65,39 @@ public static class BlockPostProcessor
         SuppressDuplicateTextBlocks(blocks, charBoxes);
         ResolveVerticalOverlaps(blocks);
         // Orientation before line detection: a sideways block must collapse to one
-        // atomic line rather than be shattered by horizontal char clustering.
+        // atomic line rather than be shattered by horizontal char clustering. The page's own
+        // quarter turn, when the model predicted one, is the seed glyph evidence can override.
+        SeedPageTurns(blocks, geometry, charBoxes);
         OrientationDetector.DetectBlockOrientations(blocks, charBoxes, rgbBytes, imgW, imgH, scaleX, scaleY);
         DetectLinesForBlocks(blocks, rgbBytes, imgW, imgH, scaleX, scaleY, charBoxes, tableRowReading, cellNavigation, ocrLines, rulings, tuning, skewTan);
     }
+
+    /// <summary>
+    /// Gives every block that has no orientation of its own the page's quarter turn, when the
+    /// layout model is confident the whole page is turned (<see cref="PageGeometry.ConfidentQuarterTurns"/>).
+    /// This is the only orientation signal a sideways scan with no text layer has that can tell
+    /// 90° from 270° or see 180° at all — <see cref="OrientationDetector"/>'s pixel fallback can do
+    /// neither. It is a seed: glyph angles still decide any block that has enough characters, and a
+    /// block a model class already seeded (vertical text) keeps its own value. Figures and charts are
+    /// seeded too, so their crops are turned upright with the page. Nothing is seeded when the
+    /// page's text layer, voted as a whole, reads another way than the model says.
+    /// </summary>
+    internal static void SeedPageTurns(List<LayoutBlock> blocks, PageGeometry? geometry,
+        IReadOnlyList<CharBox>? charBoxes = null)
+    {
+        if (geometry?.ConfidentQuarterTurns() is not { } turns || turns == 0) return;
+        // The page's own glyphs outvote the model: when its text layer as a whole reads another
+        // way, the blocks too short for their own vote (page numbers, figures) must not take the
+        // model's turn while every text block around them is put back upright.
+        if (OrientationDetector.DetectFromChars(WholePage, charBoxes) is { } glyphTurns && glyphTurns != turns)
+            return;
+        foreach (var block in blocks)
+            if (block.UprightTurns == 0)
+                block.UprightTurns = turns;
+    }
+
+    /// <summary>A box containing every point of any page, for a page-wide glyph vote.</summary>
+    private static readonly BBox WholePage = new(-1e9f, -1e9f, 2e9f, 2e9f);
 
     /// <summary>The first class in <paramref name="capabilities"/> mapped to <see cref="BlockRole.Figure"/>, or -1.</summary>
     public static int FigureClassId(LayoutModelCapabilities capabilities)
@@ -206,7 +241,8 @@ public static class BlockPostProcessor
     /// only its own content. When two blocks overlap vertically with similar
     /// X ranges, the later block's top is pushed down to the earlier block's
     /// bottom. This prevents line detection from finding text belonging to an
-    /// adjacent block. Blocks must be in reading order.
+    /// adjacent block. Blocks must be in reading order. A trimmed block loses its
+    /// <see cref="LayoutBlock.Quad"/>, which described the old box.
     /// </summary>
     internal static void ResolveVerticalOverlaps(List<LayoutBlock> blocks)
     {
@@ -235,7 +271,9 @@ public static class BlockPostProcessor
                 blocks[j] = new LayoutBlock
                 {
                     BBox = new BBox(b.BBox.X, newY, b.BBox.W, newH),
-                    Quad = b.Quad,
+                    // The outline described the untrimmed box; keeping it would hand a rectified
+                    // VLM crop (BlockCropRenderer) the very overlap this trim removed.
+                    Quad = null,
                     Role = b.Role,
                     ClassId = b.ClassId,
                     Confidence = b.Confidence,

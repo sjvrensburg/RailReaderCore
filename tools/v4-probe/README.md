@@ -27,7 +27,11 @@ unlike V3 — quantizes to INT8.
 | 800-px raster + bilinear stretch vs upstream bicubic | 0.969 / 0.981 | `v3v4.py` |
 | Quad angle under synthetic rotation 1–20° | median error ~0.15°, p90 ≤ 0.57°; upright p90 0.05° | `skew.py` |
 | `warp_params` roll | quadrant correct at 90°; under-estimates small residuals (0.87× at 10°) | `skew.py` |
-| Backbone-only (Conv, per-channel) static INT8 | 62 MB, **1.86×** over V4 FP32; recall 0.990 / precision 0.988; order identical 40/40; 3/40 pages < 90 % recall | `quant_v4.py` |
+| Static INT8, every Conv (per-channel) — first publish, `PP-DocLayoutV4-int8.onnx` | 62 MB, **1.86×** over V4 FP32; recall 0.990 / precision 0.988; order identical 40/40; 3/40 pages < 90 % recall. *Not* backbone-only as first documented: backbone, encoder, projections and the geometry head were all quantized | `quant_v4.py --with-deform` |
+| …same minus the 4 geometry-head Convs — `PP-DocLayoutV4-int8-v2.onnx` (2026-12-04) | 63 MB, 1.73× (same session); detections and order **bit-identical** to the first; `warp_params` back to FP32 quality (first INT8 read roll/shear ≈ 0 on pages tilted 2–8° — calibration saw only upright pages) | `quant_v4.py`, `rectify.py` |
+| Page rectification (PaddleX `page_rectify` port) from `warp_params`, 16 pages × synthetic distortion | quarter turns exact (16/16, conf 1.0); roll/shear 75–85 % removed (roll reads ~0.8×, leaks into shear); keystone not recovered on digital pages | `rectify.py` |
+| `warp_params` vs quad median tilt on real PDFs | upright pages: roll within ±0.3° | `warp_real.py` |
+| Official ONNX (`PaddlePaddle/PP-DocLayoutV4_onnx`, paddle2onnx) | FP32 only; no official quant exists — ours remain the INT8 | — |
 | .NET ORT 1.32 load + run | FP32 and INT8 load; scores bit-identical to Python ORT | `dotnet-check/` |
 | C# `PPDocLayoutV4LayoutAnalyzer` vs upstream pipeline, identical rasters, 88 pages | FP32 and INT8: same blocks and same reading order on 88/88 pages; min IoU 0.99997, max conf diff 1.2e-7 | `compare_csharp.py` |
 
@@ -82,14 +86,17 @@ $PY parity.py hf/v4 $PDFS 40 out/v4_ts.onnx
 $PY v3v4.py $V3 out/v4_ts.onnx hf/v4 $PDFS 60 overlays # side-by-side PNGs + overlays/per_page.json
 $PY lb_vs_stretch.py out/v4_ts.onnx hf/v4 $PDFS overlays 46 16 9
 $PY skew.py out/v4_ts.onnx hf/v4 $PDFS 16
-$PY quant_v4.py out/v4_ts.onnx hf/v4 $PDFS out         # -> out/v4_int8_conv.onnx
+$PY quant_v4.py out/v4_ts.onnx hf/v4 $PDFS out         # -> out/v4_int8_conv_nodeform.onnx (--with-deform: the first publish)
+$PY rectify.py $PDFS 16 out/PP-DocLayoutV4.onnx,out/v4_int8_conv_nodeform.onnx   # BG=dark for a dark surround
+$PY warp_real.py $PDFS/MOMENT.pdf out/PP-DocLayoutV4.onnx,out/v4_int8_conv_nodeform.onnx
 
 # .NET ORT check (dumps one page's input + Python reference logits first)
 $PY dump_input.py $PDFS/MOMENT.pdf 3 out/in.f32 out/v4_ts.onnx out/ref_fp32.f32
 dotnet run -c Release --project dotnet-check -- out/v4_ts.onnx out/in.f32 out/ref_fp32.f32
 
 # Published models (needs `hf auth login`)
-$PY hf_publish.py out/PP-DocLayoutV4.onnx out/PP-DocLayoutV4-int8.onnx
+# Never overwrite a published file: released clients pin its SHA-256 at resolve/main.
+$PY hf_publish.py --int8-only out/v4_int8_conv_nodeform.onnx   # -> PP-DocLayoutV4-int8-v2.onnx
 
 # Golden fixtures for D2RoDecoderTests (expected ranks from upstream's own decoder)
 $PY gen_order_fixtures.py ../../models/PP-DocLayoutV4.onnx hf/v4 $PDFS ../../tests/fixtures/d2ro/d2ro_cases.json

@@ -77,6 +77,20 @@ public record MarkdownExportOptions
     /// the names. Null, empty or unmatched leaves the output exactly as without it.
     /// </summary>
     public IReadOnlyDictionary<string, string>? ColourCategories { get; init; }
+
+    /// <summary>
+    /// Straighten block crops before the VLM sees them, from the page deformation the layout model
+    /// predicted (<see cref="PageAnalysis.Geometry"/> — PP-DocLayoutV4 only). Off by default, as in
+    /// PaddleOCR-VL-1.8: a page is only resampled when <see cref="RectificationGate"/> finds a
+    /// confident, significant tilt, shear or keystone (≥ 2° by default), since below that a correction
+    /// is no better than none. A page that is merely turned a quarter is handled either way — its
+    /// blocks' <see cref="LayoutBlock.UprightTurns"/> turn those crops upright without resampling.
+    /// For a sideways or photographed scan; it does nothing to a born-digital page.
+    /// </summary>
+    public bool RectifyPages { get; init; }
+
+    /// <summary>The thresholds <see cref="RectifyPages"/> applies; null for <see cref="RectificationGate.Default"/>.</summary>
+    public RectificationGate? RectificationGate { get; init; }
 }
 
 public interface IMarkdownExportService

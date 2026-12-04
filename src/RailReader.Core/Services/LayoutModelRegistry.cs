@@ -143,25 +143,35 @@ public static class LayoutModelRegistry
         Sha256: "33688dbee1c23e34b81777e97cb428eb40f24b242c02b5f623484959e830aec8");
 
     /// <summary>
-    /// PP-DocLayoutV4 with backbone-only static INT8 — the CPU choice for this
-    /// architecture. Only the HGNetV2 backbone <c>Conv</c>s are quantized (the
-    /// recipe that works for Heron); the hybrid encoder, decoder and the
+    /// PP-DocLayoutV4 with static INT8 <c>Conv</c>s — the CPU choice for this
+    /// architecture. Every convolution (backbone, encoder, input projections) is
+    /// quantized except the page-geometry head's; attention, the decoder and the
     /// reading-order heads stay FP32. Measured against the FP32 export on 40
     /// held-out academic pages: recall 0.990 / precision 0.988, reading order
-    /// identical on every page, 1.86× faster on a VNNI CPU. Exported from
+    /// identical on every page, ~1.8× faster on a VNNI CPU, page geometry
+    /// (<see cref="Models.PageAnalysis.Geometry"/>) as good as FP32's. Exported from
     /// <c>PaddlePaddle/PP-DocLayoutV4_safetensors</c>; see <c>tools/v4-probe/</c>.
+    /// <para>
+    /// The file is <c>PP-DocLayoutV4-int8-v2.onnx</c> on the hub, saved under the same
+    /// local name. Its predecessor (<see cref="LayoutModelDescriptor.SupersededSha256s"/>)
+    /// also quantized the geometry head, which lost roll/shear below a quarter turn; every
+    /// other output of the two files is bit-identical.
+    /// </para>
     /// </summary>
     public static LayoutModelDescriptor PPDocLayoutV4Int8 { get; } = new(
         Id: "ppdoclayoutv4-int8",
         DisplayName: "PP-DocLayoutV4 — INT8",
         Architecture: LayoutModelArchitecture.PPDocLayoutV4,
         FileName: "PP-DocLayoutV4-int8.onnx",
-        DownloadUrl: "https://huggingface.co/stefanj0/PP-DocLayoutV4-int8-onnx/resolve/main/PP-DocLayoutV4-int8.onnx",
+        DownloadUrl: "https://huggingface.co/stefanj0/PP-DocLayoutV4-int8-onnx/resolve/main/PP-DocLayoutV4-int8-v2.onnx",
         RasterInputSize: 800,
         ProvidesReadingOrder: true,
         Quantized: true,
-        ApproxSizeMb: 62,
-        Sha256: "6aba7c07184817d66abe2677ee0f59b67751a8da5ff9b41acc075f19719f9b07");
+        ApproxSizeMb: 64,
+        Sha256: "1fb0d383267d168e4ce2d7970ad56264517d5538d149d24440f27cdbe01bd186")
+    {
+        SupersededSha256s = ["6aba7c07184817d66abe2677ee0f59b67751a8da5ff9b41acc075f19719f9b07"],
+    };
 
     /// <summary>
     /// PP-DocLayoutV4 FP32 (25-class, quadrilateral boxes, model-supplied

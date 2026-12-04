@@ -1,4 +1,11 @@
-"""Backbone-only (Conv, per-channel) static INT8 for the V4 export — the recipe that worked for Heron.
+"""Conv-only (per-channel) static INT8 for the V4 export — the recipe that worked for Heron.
+
+Every Conv is quantized (backbone, encoder input projections, encoder, decoder input
+projections) EXCEPT the page-geometry head's four Convs (DEFORM_HEAD below). Quantizing
+those — as the first published INT8 did — kills warp_params' fine geometry: calibration
+only sees upright pages, and roll/shear come back ~0 for pages tilted 2-8 deg (quarter
+turns survive). Excluding them leaves every other output bit-identical and costs ~1.7 MB.
+Pass --with-deform to reproduce the first published file.
 
 Calibrate on pages from seed=7, evaluate on the held-out seed=1 set used by v3v4.py.
 Validity first: finite outputs, detection agreement + reading-order agreement vs FP32, then speed.
@@ -13,9 +20,12 @@ sys.path.insert(0, sys.argv[0].rsplit("/", 1)[0])
 from parity import sample_pages
 from v3v4 import session, render, v4_dets, match, kendall_dist
 
-fp32, src, pdf_dir, out_dir = sys.argv[1:5]
-ops = sys.argv[5].split(",") if len(sys.argv) > 5 else ["Conv"]
-tag = "_".join(o.lower() for o in ops)
+args = [a for a in sys.argv[1:] if not a.startswith("--")]
+with_deform = "--with-deform" in sys.argv
+fp32, src, pdf_dir, out_dir = args[:4]
+ops = args[4].split(",") if len(args) > 4 else ["Conv"]
+tag = "_".join(o.lower() for o in ops) + ("" if with_deform else "_nodeform")
+DEFORM_HEAD = [f"/m/model/deform_head/body.{i}/Conv" for i in (0, 2, 4, 6)]
 pre, int8 = f"{out_dir}/v4_pre.onnx", f"{out_dir}/v4_int8_{tag}.onnx"
 names = ["logits", "pred_boxes", "relative_order_logits", "successor_order_logits", "warp_params"]
 
@@ -43,7 +53,8 @@ if not os.path.exists(pre):
 t = time.time()
 quantize_static(pre, int8, Reader(), quant_format=QuantFormat.QDQ, per_channel=True,
                 activation_type=QuantType.QUInt8, weight_type=QuantType.QInt8,
-                calibrate_method=CalibrationMethod.MinMax, op_types_to_quantize=ops)
+                calibrate_method=CalibrationMethod.MinMax, op_types_to_quantize=ops,
+                nodes_to_exclude=[] if with_deform else DEFORM_HEAD)
 print(f"quantized {ops} in {time.time()-t:.0f}s -> {os.path.getsize(int8)/1e6:.0f} MB (FP32 {os.path.getsize(fp32)/1e6:.0f} MB)")
 qc = collections.Counter(n.op_type for n in onnx.load(int8).graph.node)
 print(f"  QuantizeLinear={qc['QuantizeLinear']} DequantizeLinear={qc['DequantizeLinear']} Conv={qc['Conv']} MatMul={qc['MatMul']}")

@@ -59,7 +59,8 @@ public static class LayoutAnalysisPipeline
         float mapScaleX = pxW > 0 ? (float)(pageW / pxW) : 1f;
         float mapScaleY = pxH > 0 ? (float)(pageH / pxH) : 1f;
         BlockPostProcessor.PostProcess(analysis.Blocks, rgbBytes, pxW, pxH, mapScaleX, mapScaleY, charBoxes,
-            rasterImages: rasterImages, figureClassId: BlockPostProcessor.FigureClassId(analyzer.Capabilities));
+            rasterImages: rasterImages, figureClassId: BlockPostProcessor.FigureClassId(analyzer.Capabilities),
+            geometry: analysis.Geometry);
 
         return analysis;
     }

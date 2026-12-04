@@ -9,7 +9,7 @@
 #   ./download-model.sh ppdoc       # PP-DocLayoutV3 FP32 (~125 MB)
 #   ./download-model.sh ppdoc-fp16  # PP-DocLayoutV3 FP16, for GPU/WebGPU (~68 MB)
 #   ./download-model.sh pps         # PP-DocLayout-S only (lightweight, ~4.7 MB)
-#   ./download-model.sh v4-int8     # PP-DocLayoutV4, backbone-only INT8 (~62 MB)
+#   ./download-model.sh v4-int8     # PP-DocLayoutV4, Conv INT8 (~64 MB)
 #   ./download-model.sh v4          # PP-DocLayoutV4 FP32, also the GPU model (~136 MB)
 #   ./download-model.sh all         # all of the above
 set -e
@@ -133,19 +133,28 @@ verify_sha256() {
 
 download_v4_int8() {
     # PP-DocLayoutV4 (PaddleOCR-VL-1.8's layout model; 25-class, quad boxes,
-    # model-supplied reading order), backbone-only static INT8: only the
-    # HGNetV2 Conv ops are quantized, the transformer and reading-order heads
-    # stay FP32. Exported from PaddlePaddle/PP-DocLayoutV4_safetensors and
-    # quantized for RailReader; see tools/v4-probe.
+    # model-supplied reading order, page geometry), static INT8 Convs: every
+    # Conv except the page-geometry head's is quantized, attention, decoder and
+    # reading-order heads stay FP32. Exported from
+    # PaddlePaddle/PP-DocLayoutV4_safetensors and quantized for RailReader; see
+    # tools/v4-probe. Hub file PP-DocLayoutV4-int8-v2.onnx, saved under the
+    # same local name as the first INT8 (6aba7c07…), which it replaces: that one
+    # also quantized the geometry head and lost roll/shear below a quarter turn.
     local path="$MODEL_DIR/PP-DocLayoutV4-int8.onnx"
     if [ -f "$path" ]; then
-        echo "PP-DocLayoutV4 INT8 already exists at $path"
-        return
+        if [ "$(sha256sum "$path" | cut -d' ' -f1)" = "6aba7c07184817d66abe2677ee0f59b67751a8da5ff9b41acc075f19719f9b07" ]; then
+            echo "Replacing the first PP-DocLayoutV4 INT8 at $path (its page geometry was quantized away)..."
+        else
+            echo "PP-DocLayoutV4 INT8 already exists at $path"
+            return
+        fi
     fi
-    local url="${V4_INT8_ONNX_URL:-https://huggingface.co/stefanj0/PP-DocLayoutV4-int8-onnx/resolve/main/PP-DocLayoutV4-int8.onnx}"
-    echo "Downloading PP-DocLayoutV4-int8.onnx (~62 MB)..."
-    curl -fL -o "$path" "$url"
-    verify_sha256 "$path" 6aba7c07184817d66abe2677ee0f59b67751a8da5ff9b41acc075f19719f9b07
+    local url="${V4_INT8_ONNX_URL:-https://huggingface.co/stefanj0/PP-DocLayoutV4-int8-onnx/resolve/main/PP-DocLayoutV4-int8-v2.onnx}"
+    echo "Downloading PP-DocLayoutV4-int8.onnx (~64 MB)..."
+    # Into a temporary name first, so a failed download never costs a working (first) INT8.
+    curl -fL -o "$path.part" "$url"
+    verify_sha256 "$path.part" 1fb0d383267d168e4ce2d7970ad56264517d5538d149d24440f27cdbe01bd186
+    mv -f "$path.part" "$path"
     echo "Downloaded to $path ($(du -h "$path" | cut -f1))"
 }
 

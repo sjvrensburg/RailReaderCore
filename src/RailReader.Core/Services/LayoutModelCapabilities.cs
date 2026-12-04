@@ -30,6 +30,14 @@ public sealed record LayoutModelCapabilities(
     bool ProvidesReadingOrder)
 {
     /// <summary>
+    /// True when the model predicts a page-level <see cref="Models.PageGeometry"/> (roll, shear,
+    /// keystone) on <see cref="Models.PageAnalysis.Geometry"/> — only PP-DocLayoutV4 does. When
+    /// it does, <see cref="AnalysisWorker"/> runs layout inference before OCR on a page with no
+    /// text layer, so recognition can run on the page turned upright.
+    /// </summary>
+    public bool ProvidesPageGeometry { get; init; }
+
+    /// <summary>
     /// Looks up the role mapped to a class name in <see cref="Classes"/>.
     /// Returns null if the name is unknown. Used by config-migration shims
     /// that need to translate name-based persisted settings into role-based

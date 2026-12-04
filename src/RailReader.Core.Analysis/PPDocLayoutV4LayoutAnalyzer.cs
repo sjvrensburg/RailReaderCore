@@ -26,8 +26,11 @@ namespace RailReader.Core.Services;
 /// class), <c>pred_boxes</c> <c>[1,Q,10]</c> (<c>[cx, cy, dx1, dy1 … dx4, dy4]</c>
 /// normalised; corner k = centre + offset − 0.5, order TL, TR, BR, BL),
 /// <c>relative_order_logits</c> and <c>successor_order_logits</c> <c>[1,Q,Q]</c>.
-/// The export's fifth output, <c>warp_params</c> (page roll/shear/keystone),
-/// is not used yet.
+/// The export's fifth output, <c>warp_params</c> <c>[1,5]</c> (rectifying roll °,
+/// quadrant confidence, shear °, kx, ky), becomes <see cref="PageAnalysis.Geometry"/>
+/// when the model has it; see <see cref="PageRectifier"/> for what to do with it.
+/// It is the only output the stretch to a square changes the meaning of, and
+/// <see cref="PageRectifier"/> undoes that stretch.
 /// </para>
 ///
 /// <para>
@@ -58,8 +61,14 @@ public sealed class PPDocLayoutV4LayoutAnalyzer : ILayoutAnalyzer
     internal const string InputName = "pixel_values";
     private static readonly string[] OutputNames =
         ["logits", "pred_boxes", "relative_order_logits", "successor_order_logits"];
+    private static readonly string[] OutputNamesWithGeometry = [.. OutputNames, GeometryOutputName];
+
+    /// <summary>Page geometry output; absent from an export made without the geometry head.</summary>
+    internal const string GeometryOutputName = "warp_params";
+    private const int GeometryValues = 5;
 
     private readonly InferenceSession _session;
+    private readonly bool _hasGeometry;
     private readonly LayoutModelCapabilities _capabilities;
     private readonly LayoutDetectionTuning _tuning;
     private float[]? _chwBuffer;
@@ -112,6 +121,7 @@ public sealed class PPDocLayoutV4LayoutAnalyzer : ILayoutAnalyzer
                 nameof(modelPath));
         }
 
+        _hasGeometry = _session.OutputMetadata.ContainsKey(GeometryOutputName);
         RailReaderLogging.Logger.Debug($"[PP-V4 ONNX] Input names: {string.Join(", ", _session.InputNames)}");
         RailReaderLogging.Logger.Debug($"[PP-V4 ONNX] Output names: {string.Join(", ", _session.OutputNames)}");
     }
@@ -127,7 +137,7 @@ public sealed class PPDocLayoutV4LayoutAnalyzer : ILayoutAnalyzer
         var image = new DenseTensor<float>(chwData, new[] { 1, 3, ModelInputSize, ModelInputSize });
         List<NamedOnnxValue> inputs = [NamedOnnxValue.CreateFromTensor(InputName, image)];
 
-        using var results = _session.Run(inputs, OutputNames);
+        using var results = _session.Run(inputs, _hasGeometry ? OutputNamesWithGeometry : OutputNames);
 
         DenseTensor<float> Output(string name) =>
             results.First(r => r.Name == name).AsTensor<float>() as DenseTensor<float>
@@ -155,8 +165,20 @@ public sealed class PPDocLayoutV4LayoutAnalyzer : ILayoutAnalyzer
         LayoutAnalyzer.Nms(blocks, _tuning.NmsIouThreshold);
         LayoutAnalyzer.SuppressNestedBlocks(blocks);
 
-        return new PageAnalysis { Blocks = blocks, PageWidth = pageW, PageHeight = pageH };
+        PageGeometry? geometry = null;
+        if (_hasGeometry && results.FirstOrDefault(r => r.Name == GeometryOutputName)?.AsTensor<float>() is { } warp)
+            geometry = ReadGeometry(warp.ToArray());
+
+        return new PageAnalysis { Blocks = blocks, PageWidth = pageW, PageHeight = pageH, Geometry = geometry };
     }
+
+    /// <summary>
+    /// <c>warp_params</c>' five values as a <see cref="PageGeometry"/>, or null when there are
+    /// fewer. (Upstream pads a two-value (roll, conf) output from older models with zeros;
+    /// no published V4 export has one, so it is not special-cased.)
+    /// </summary>
+    internal static PageGeometry? ReadGeometry(ReadOnlySpan<float> warp) =>
+        warp.Length < GeometryValues ? null : new PageGeometry(warp[0], warp[1], warp[2], warp[3], warp[4]);
 
     /// <summary>
     /// Turns the raw outputs (batch dimension dropped) into blocks: picks each
