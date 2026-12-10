@@ -29,6 +29,9 @@ internal static class MarkdownText
         if (string.IsNullOrEmpty(text))
             return text;
 
+        // U+0002 is a line-break hyphen: drop it, or keep the hyphen of a compound (#244).
+        text = RailReader.Core.Services.HyphenJoin.Resolve(text);
+
         int first = -1;
         for (int i = 0; i < text.Length; i++)
         {

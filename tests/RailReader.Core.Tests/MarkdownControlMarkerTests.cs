@@ -137,3 +137,20 @@ public class MarkdownControlMarkerTests
         doc.Close();
     }
 }
+
+public class HyphenJoinTests
+{
+    [Theory]
+    [InlineData("is inter\u0002pretable in", "is interpretable in")]
+    [InlineData("WMT 2014 English\u0002to-German translation", "WMT 2014 English-to-German translation")]
+    [InlineData("a state\u0002of-the-art model", "a state-of-the-art model")]
+    [InlineData("an end\u0002to-end, system", "an end-to-end, system")]
+    [InlineData("pre\u0002trained-", "pretrained-")]
+    [InlineData("plain text", "plain text")]
+    public void Resolve_KeepsHyphenOnlyForCompounds(string input, string expected)
+        => Assert.Equal(expected, RailReader.Core.Services.HyphenJoin.Resolve(input));
+
+    [Fact]
+    public void Clean_UsesTheCompoundRule()
+        => Assert.Equal("English-to-German", RailReader.Export.MarkdownText.Clean("English\u0002to-German"));
+}

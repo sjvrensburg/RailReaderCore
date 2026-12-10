@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Export keeps the hyphen of a compound split at a line end (#244)** — "English-" / "to-German"
+  came out as "Englishto-German". New public `HyphenJoin.Resolve` (Core) decides what a U+0002
+  line-break marker stood for: the hyphen stays when the continuation is itself hyphenated
+  ("to-German", "state-of-the-art"), otherwise the word is rejoined ("inter-pretable"). Markdown
+  export uses it, and hosts that rejoin text (e.g. quote matching) can call the same rule.
+
 - **Heron INT8 is no longer chosen on CPUs without VNNI (#243)** — on x86-64 without AVX-VNNI /
   AVX-512 VNNI (Intel before Ice Lake, AMD before Zen 4, many CI runners) the INT8 file finds no
   formulas, captions, algorithms or titles. `LayoutModelRegistry.Resolve(Heron, Cpu)`,
