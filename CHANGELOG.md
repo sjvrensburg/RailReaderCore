@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.102.0 — Heron INT8 guard for non-VNNI CPUs, compound hyphens in export (2026-12-10)
 
 - **Export keeps the hyphen of a compound split at a line end (#244)** — "English-" / "to-German"
   came out as "Englishto-German". New public `HyphenJoin.Resolve` (Core) decides what a U+0002
