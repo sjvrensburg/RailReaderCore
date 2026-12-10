@@ -191,7 +191,42 @@ public static class LayoutModelRegistry
         Sha256: "16474a93e29625c039920b2b07dee8ec5c1690fbde42b491582a45c664e2705b");
 
     /// <summary>The recommended model for new consumers (backbone-INT8 Heron).</summary>
-    public static LayoutModelDescriptor Default => HeronInt8;
+    public static LayoutModelDescriptor Default => Resolve(LayoutModelArchitecture.Heron, AcceleratorPreference.Cpu);
+
+    /// <summary>
+    /// Whether this CPU has the VNNI 8-bit dot-product instructions. Without them
+    /// (Intel before Ice Lake, AMD before Zen 4) ONNX Runtime's INT8 convolutions can
+    /// saturate in 16-bit accumulation, and <see cref="HeronInt8"/> then finds no
+    /// formulas, captions, algorithms or titles (issue #243). Non-x86 CPUs (ARM) use
+    /// different kernels and are not affected.
+    /// </summary>
+    public static bool CpuSupportsInt8Safely { get; } = DetectInt8Safe();
+
+    private static bool DetectInt8Safe() =>
+        !System.Runtime.Intrinsics.X86.X86Base.IsSupported
+        || System.Runtime.Intrinsics.X86.AvxVnni.IsSupported
+        || System.Runtime.Intrinsics.X86.Avx10v1.IsSupported
+        || LinuxCpuInfoHasAvx512Vnni();
+
+    // .NET exposes no Avx512Vnni class (AVX-VNNI and AVX10 only), so the 512-bit variant
+    // (Cascade Lake, Ice Lake and Sapphire Rapids servers, Zen 4) is read from the kernel's
+    // flags. Elsewhere such a CPU is routed to FP32: slower, never wrong.
+    private static bool LinuxCpuInfoHasAvx512Vnni()
+    {
+        try
+        {
+            if (!System.OperatingSystem.IsLinux()) return false;
+            foreach (var line in System.IO.File.ReadLines("/proc/cpuinfo"))
+            {
+                if (!line.StartsWith("flags", System.StringComparison.Ordinal)) continue;
+                foreach (var f in line.Split(' ', '\t'))
+                    if (f is "avx512_vnni" or "avx_vnni") return true;
+                return false; // the first processor's flags stand for all
+            }
+        }
+        catch (System.Exception) { }
+        return false;
+    }
 
     /// <summary>All known models, default first.</summary>
     public static IReadOnlyList<LayoutModelDescriptor> All { get; } =
@@ -241,7 +276,7 @@ public static class LayoutModelRegistry
         (architecture, accelerator) switch
         {
             (LayoutModelArchitecture.Heron, AcceleratorPreference.Gpu) => Heron,
-            (LayoutModelArchitecture.Heron, _) => HeronInt8,
+            (LayoutModelArchitecture.Heron, _) => CpuSupportsInt8Safely ? HeronInt8 : Heron,
             (LayoutModelArchitecture.PPDocLayoutV3, _) => PPDocLayoutV3,
             (LayoutModelArchitecture.PPDocLayoutS, _) => PPDocLayoutS,
             (LayoutModelArchitecture.PPDocLayoutV4, AcceleratorPreference.Gpu) => PPDocLayoutV4,
