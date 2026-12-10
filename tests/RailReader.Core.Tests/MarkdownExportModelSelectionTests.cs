@@ -9,6 +9,10 @@ namespace RailReader.Core.Tests;
 /// <summary>Which layout model a Markdown export loads, given the model files on disk.</summary>
 public class MarkdownExportModelSelectionTests
 {
+    // The CPU Heron file depends on the machine's VNNI support (#243).
+    private static LayoutModelDescriptor HeronCpu =>
+        LayoutModelRegistry.Resolve(LayoutModelArchitecture.Heron, AcceleratorPreference.Cpu);
+
     private static Func<LayoutModelDescriptor, string?> OnDisk(params LayoutModelDescriptor[] present)
         => d => present.Contains(d) ? "/models/" + d.FileName : null;
 
@@ -18,11 +22,11 @@ public class MarkdownExportModelSelectionTests
     [Fact]
     public void AutomaticPrefersV4ThenV3ThenHeronThenPpS()
     {
-        var all = new[] { LayoutModelRegistry.PPDocLayoutS, LayoutModelRegistry.HeronInt8,
+        var all = new[] { LayoutModelRegistry.PPDocLayoutS, HeronCpu,
                           LayoutModelRegistry.PPDocLayoutV3, LayoutModelRegistry.PPDocLayoutV4Int8 };
         Assert.Equal(LayoutModelRegistry.PPDocLayoutV4Int8, Pick(null, all));
         Assert.Equal(LayoutModelRegistry.PPDocLayoutV3, Pick(null, all[..3]));
-        Assert.Equal(LayoutModelRegistry.HeronInt8, Pick(null, all[..2]));
+        Assert.Equal(HeronCpu, Pick(null, all[..2]));
         Assert.Equal(LayoutModelRegistry.PPDocLayoutS, Pick(null, all[..1]));
         Assert.Null(Pick(null));
     }
@@ -30,23 +34,23 @@ public class MarkdownExportModelSelectionTests
     [Fact]
     public void StockInstallWithOnlyHeronExportsWithHeron()
         // Export used to look for V3 only, and ran without layout on such an install.
-        => Assert.Equal(LayoutModelRegistry.HeronInt8, Pick(null, LayoutModelRegistry.HeronInt8));
+        => Assert.Equal(HeronCpu, Pick(null, HeronCpu));
 
     [Fact]
     public void RequestedArchitectureWinsWhenPresent()
-        => Assert.Equal(LayoutModelRegistry.HeronInt8,
-            Pick(LayoutModelArchitecture.Heron, LayoutModelRegistry.PPDocLayoutV4Int8, LayoutModelRegistry.HeronInt8));
+        => Assert.Equal(HeronCpu,
+            Pick(LayoutModelArchitecture.Heron, LayoutModelRegistry.PPDocLayoutV4Int8, HeronCpu));
 
     [Fact]
     public void MissingRequestedArchitectureFallsBackToAutomaticOrder()
         => Assert.Equal(LayoutModelRegistry.PPDocLayoutV4Int8,
-            Pick(LayoutModelArchitecture.PPDocLayoutS, LayoutModelRegistry.PPDocLayoutV4Int8, LayoutModelRegistry.HeronInt8));
+            Pick(LayoutModelArchitecture.PPDocLayoutS, LayoutModelRegistry.PPDocLayoutV4Int8, HeronCpu));
 
     [Fact]
     public void GpuOnlyFileRunsOnCpu()
     {
         // Only V4's FP32 (GPU) model downloaded: it is still V4, on CPU.
-        Assert.Equal(LayoutModelRegistry.PPDocLayoutV4, Pick(null, LayoutModelRegistry.PPDocLayoutV4, LayoutModelRegistry.HeronInt8));
+        Assert.Equal(LayoutModelRegistry.PPDocLayoutV4, Pick(null, LayoutModelRegistry.PPDocLayoutV4, HeronCpu));
         // INT8 preferred when both are there.
         Assert.Equal(LayoutModelRegistry.PPDocLayoutV4Int8,
             Pick(null, LayoutModelRegistry.PPDocLayoutV4, LayoutModelRegistry.PPDocLayoutV4Int8));
@@ -95,7 +99,7 @@ public class MarkdownExportModelSelectionTests
     {
         var bogus = (LayoutModelArchitecture)99;
         Assert.Equal(MarkdownExportService.AutomaticOrder, MarkdownExportService.CandidateOrder(bogus));
-        Assert.Equal(LayoutModelRegistry.HeronInt8, Pick(bogus, LayoutModelRegistry.HeronInt8));
+        Assert.Equal(HeronCpu, Pick(bogus, HeronCpu));
 
         var log = new WarnLog();
         using var analyzer = new MarkdownExportService(new SkiaPdfServiceFactory(), log)

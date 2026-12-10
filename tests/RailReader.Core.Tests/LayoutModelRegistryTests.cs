@@ -11,8 +11,12 @@ namespace RailReader.Core.Tests;
 /// </summary>
 public class LayoutModelRegistryTests
 {
+    [Fact]
+    public void Resolve_HeronOnCpu_IsInt8OnlyWhereTheCpuHasVnni()
+        => Assert.Equal(LayoutModelRegistry.CpuSupportsInt8Safely ? "heron-int8" : "heron",
+            LayoutModelRegistry.Resolve(LayoutModelArchitecture.Heron, AcceleratorPreference.Cpu).Id);
+
     [Theory]
-    [InlineData(LayoutModelArchitecture.Heron, AcceleratorPreference.Cpu, "heron-int8")]
     [InlineData(LayoutModelArchitecture.Heron, AcceleratorPreference.Gpu, "heron")]
     [InlineData(LayoutModelArchitecture.PPDocLayoutV3, AcceleratorPreference.Cpu, "ppdoclayoutv3")]
     [InlineData(LayoutModelArchitecture.PPDocLayoutV3, AcceleratorPreference.Gpu, "ppdoclayoutv3")]
