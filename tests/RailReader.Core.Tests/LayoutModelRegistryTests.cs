@@ -42,7 +42,10 @@ public class LayoutModelRegistryTests
         // underneath the caller -- both preferences route through Heron.
         Assert.Equal(LayoutModelArchitecture.Heron, LayoutModelRegistry.DefaultFor(AcceleratorPreference.Cpu).Architecture);
         Assert.Equal(LayoutModelArchitecture.Heron, LayoutModelRegistry.DefaultFor(AcceleratorPreference.Gpu).Architecture);
-        Assert.Equal(LayoutModelRegistry.HeronInt8.Id, LayoutModelRegistry.DefaultFor(AcceleratorPreference.Cpu).Id);
+        // INT8 only where the CPU has VNNI; elsewhere it mislabels formulas/captions as text (#243).
+        var cpuExpected = LayoutModelRegistry.CpuSupportsInt8Safely ? LayoutModelRegistry.HeronInt8 : LayoutModelRegistry.Heron;
+        Assert.Equal(cpuExpected.Id, LayoutModelRegistry.DefaultFor(AcceleratorPreference.Cpu).Id);
+        Assert.Equal(cpuExpected.Id, LayoutModelRegistry.Default.Id);
         Assert.Equal(LayoutModelRegistry.Heron.Id, LayoutModelRegistry.DefaultFor(AcceleratorPreference.Gpu).Id);
     }
 

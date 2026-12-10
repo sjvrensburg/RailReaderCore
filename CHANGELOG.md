@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- **Heron INT8 is no longer chosen on CPUs without VNNI (#243)** — on x86-64 without AVX-VNNI /
+  AVX-512 VNNI (Intel before Ice Lake, AMD before Zen 4, many CI runners) the INT8 file finds no
+  formulas, captions, algorithms or titles. `LayoutModelRegistry.Resolve(Heron, Cpu)`,
+  `Default` and `DefaultFor(Cpu)` now return the FP32 `Heron` there (new
+  `CpuSupportsInt8Safely`; non-x86 is unaffected). The 512-bit VNNI flag is read from
+  `/proc/cpuinfo` on Linux, since .NET has no API for it; other platforms fall back to FP32 on
+  such a CPU (slower, never wrong). Consumers must have the FP32 file on disk on those machines.
+  A re-exported INT8 that survives non-VNNI CPUs is still to do.
+
 ## 0.101.0 — PP-DocLayoutV4 page geometry: upright OCR, straightened crops (2026-12-04)
 
 - **Page geometry from PP-DocLayoutV4** — the model's `warp_params` output (page roll, quadrant
