@@ -403,8 +403,8 @@ public sealed class PdfAnnotationWriter
     /// <list type="bullet">
     /// <item><b>Links</b> (when <paramref name="needLinks"/>) — annotations whose <c>/IRT</c> must be set,
     /// changed or cleared. Ones whose link already matches are not tagged.</item>
-    /// <item><b>Promotion</b> — every annotation this save wrote (<paramref name="written"/>). PDFium puts
-    /// what it creates into <c>/Annots</c> as a direct dictionary, but ISO 32000 requires indirect
+    /// <item><b>Promotion</b> — every annotation this save wrote (<paramref name="written"/>). PDFium before
+    /// 162 puts what it creates into <c>/Annots</c> as a direct dictionary, but ISO 32000 requires indirect
     /// references there, and some readers (PyMuPDF's <c>page.annots()</c>) don't see direct ones at all. The linker moves
     /// any that are direct into objects of their own — and, while it is at it, every other direct
     /// <c>/Annots</c> entry in the document (#186), which it finds itself without markers.</item>

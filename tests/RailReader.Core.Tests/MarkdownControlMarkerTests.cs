@@ -85,7 +85,7 @@ public class MarkdownControlMarkerTests
     public void SoftHyphen_AndOtherInvisibleControls_AreStrippedButLineBreaksSurvive()
     {
         var md = PageMarkdownBuilder.BuildPlainTextForPage(
-            new PageText("first\u00ADline here\nsecond line", []), [], null);
+            new PageText("first\u00ADline\uFFFF here\nsecond line", []), [], null);
 
         Assert.Contains("firstline here\nsecond line", md);
     }
