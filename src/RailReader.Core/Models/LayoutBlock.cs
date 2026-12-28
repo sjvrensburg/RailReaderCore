@@ -37,6 +37,12 @@ public sealed class LayoutBlock
     /// </summary>
     public int UprightTurns { get; set; }
 
+    /// <summary>
+    /// Set on a text block that is one line of prose around a formula (<see cref="Services.InlineMathLines"/>).
+    /// Its lines are detected as for math, so that a tall fraction does not split it.
+    /// </summary>
+    internal bool IsFormulaLine { get; set; }
+
     /// <summary>True when the block's text is not upright as displayed.</summary>
     public bool IsRotatedText => UprightTurns != 0;
 }

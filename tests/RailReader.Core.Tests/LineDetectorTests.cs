@@ -871,6 +871,88 @@ public class LineDetectorTests
         Assert.Equal(letterBottom, lines[1].Y + lines[1].Height / 2, 0.01f);
     }
 
+    /// <summary>Letters of 4.94 pt in a line from <paramref name="x"/>, as in the papers the tests below are from.</summary>
+    private static void PutLetters(List<CharBox> boxes, float x, float top, int count)
+    {
+        for (int i = 0; i < count; i++) boxes.Add(new CharBox(boxes.Count, x + i * 5, top, x + i * 5 + 4, top + 4.94f));
+    }
+
+    private static void Put(List<CharBox> boxes, params (float Left, float Right, float Top, float Bottom)[] glyphs)
+    {
+        foreach (var g in glyphs) boxes.Add(new CharBox(boxes.Count, g.Left, g.Top, g.Right, g.Bottom));
+    }
+
+    private static List<LineInfo> DetectAt(float top, List<CharBox> boxes) => LineDetector.DetectLines(
+        new LayoutBlock { Role = BlockRole.Text, BBox = new BBox(35, top, 450, 35) }, boxes, [], 0, 0, 1, 1);
+
+    [Fact]
+    public void SuperscriptsThatClearTheLettersOfTheirLine_StayInIt()
+    {
+        // μ̂ and σ̂², each with superscript (t+1) and subscript B, alone on the last line of a list item (boxes
+        // from arXiv 2611.00326, p. 5; #268). Only the parentheses reach down to the letters.
+        var boxes = new List<CharBox>();
+        PutLetters(boxes, 100, 168.36f, 60);
+        Put(boxes,
+            (106.1f, 112.0f, 185.76f, 192.93f), (107.9f, 110.8f, 183.01f, 184.69f),
+            (113.2f, 115.2f, 178.85f, 186.82f), (115.9f, 118.4f, 179.85f, 184.90f), (119.2f, 124.8f, 180.02f, 185.65f),
+            (126.1f, 128.9f, 179.53f, 184.83f), (130.0f, 132.0f, 178.85f, 186.82f),
+            (112.8f, 118.7f, 188.57f, 194.02f), (134.3f, 135.5f, 189.42f, 192.68f),
+            (138.6f, 144.4f, 185.88f, 190.69f), (140.0f, 142.9f, 183.01f, 184.69f),
+            (145.2f, 148.6f, 179.53f, 184.83f), (149.9f, 151.8f, 178.85f, 186.82f), (152.5f, 155.1f, 179.85f, 184.90f),
+            (155.8f, 161.5f, 180.02f, 185.65f), (162.7f, 165.5f, 179.53f, 184.83f), (166.7f, 168.7f, 178.85f, 186.82f),
+            (144.8f, 150.7f, 188.57f, 194.02f), (177.5f, 178.6f, 189.48f, 190.57f));
+
+        var lines = DetectAt(165, boxes);
+
+        Assert.Equal(2, lines.Count);
+        Assert.Equal(178.85f, lines[1].Y - lines[1].Height / 2, 0.01f);
+        Assert.Equal(194.02f, lines[1].Y + lines[1].Height / 2, 0.01f);
+    }
+
+    [Theory]
+    [InlineData(60, false)]
+    [InlineData(8, false)]
+    [InlineData(60, true)]
+    public void SubscriptAndSuperscriptBetweenTwoLines_DoNotJoinThem(int lettersInSecondLine, bool afterSumSign)
+    {
+        // The comma of a subscript in the first line is clustered with a superscript of the second (boxes from
+        // Bühlmann and McNeil 2002). All of the second line's text is then beside that cluster. The upper limit of a
+        // sum stands beside nothing in the text: the tall sign is not in a cluster, and the lower limit is below it.
+        var boxes = new List<CharBox>();
+        PutLetters(boxes, 95, 66.80f, 10);
+        for (int k = 0; k < 2; k++)
+        {
+            Put(boxes, (145 + k * 150, 147.6f + k * 150, 69.57f, 74.63f), (148.6f + k * 150, 149.5f + k * 150, 73.67f, 76.09f));
+            PutLetters(boxes, 153 + k * 150, 66.80f, 28);
+        }
+        PutLetters(boxes, 95, 81.37f, afterSumSign ? 2 : 4);
+        if (afterSumSign) Put(boxes, (105, 113, 78, 89));
+        Put(boxes, (114, 117.4f, 76.94f, 82.24f));
+        if (afterSumSign) Put(boxes, (114, 117.4f, 84, 88.4f));
+        PutLetters(boxes, 118.4f, 81.37f, lettersInSecondLine - 2);
+
+        var lines = DetectAt(62, boxes);
+
+        Assert.Equal(2, lines.Count);
+        Assert.Equal(76.09f, lines[0].Y + lines[0].Height / 2, 0.01f);
+        Assert.Equal(76.94f, lines[1].Y - lines[1].Height / 2, 0.01f);
+        Assert.Equal(95, lines[1].X, 0.01f);
+    }
+
+    [Fact]
+    public void LowSubscriptClusteredWithTheNextLine_DoesNotJoinTheTwo()
+    {
+        // The first line ends in a subscript so low that it is clustered with the second line, and a full stop.
+        // Both of its stretches of text are then beside a glyph of that cluster, but the text goes on at the far
+        // left of it.
+        var boxes = new List<CharBox>();
+        PutLetters(boxes, 40, 96.42f, 59);
+        Put(boxes, (335, 339, 96.42f, 102.39f), (340, 343, 102.2f, 105.6f), (344, 345, 100.3f, 101.36f));
+        PutLetters(boxes, 40, 105.3f, 70);
+
+        Assert.Equal(2, DetectAt(92, boxes).Count);
+    }
+
     [Fact]
     public void ClosingBracketOfVerticalText_StaysWithTheGlyphItCloses()
     {

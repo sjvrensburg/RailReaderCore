@@ -57,6 +57,9 @@ public static class BlockPostProcessor
         // the PDF's own content, so the block set stays the same across post-processing options.
         ScreenshotCollapse.Apply(blocks, rasterImages, charBoxes, imgW * scaleX, imgH * scaleY, figureClassId);
 
+        // Before anything trims or drops a block for overlapping another: this decides which text is whose.
+        InlineMathLines.Apply(blocks, charBoxes);
+
         // Overlap resolution and orientation are deliberately NOT given the skew. The first
         // trims model-produced block boxes, which are axis-aligned bounds of skewed content —
         // shearing that test would change the block set itself, which callers are promised is
@@ -279,6 +282,7 @@ public static class BlockPostProcessor
                     Confidence = b.Confidence,
                     Order = b.Order,
                     UprightTurns = b.UprightTurns,
+                    IsFormulaLine = b.IsFormulaLine,
                 };
             }
         }

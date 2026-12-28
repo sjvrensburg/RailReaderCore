@@ -202,7 +202,7 @@ public static class LineDetector
 
         if (charBoxes is { Count: > 0 })
         {
-            bool isMath = MathRoles.Contains(block.Role);
+            bool isMath = MathRoles.Contains(block.Role) || block.IsFormulaLine;
             float mult = isMath ? MathSplitMultiplier : DefaultSplitMultiplier;
             // Lift oversize spanning glyphs (drop caps) out of clustering for prose,
             // but not for math — there a tall bracket legitimately spans, and should
@@ -1172,6 +1172,85 @@ public static class LineDetector
     }
 
     /// <summary>
+    /// Joins a cluster of superscripts or subscripts with the line they belong to. In μ̂ with superscript (t+1)
+    /// and subscript B, the raised glyphs can fall past the split threshold and stand clear of the letters, so
+    /// position alone makes them a line that overlaps their own. The text tells: its runs are interleaved with
+    /// the line's, each directly to the right or left of a glyph of that line. The text of a real line goes on
+    /// at the other end of the next one.
+    /// </summary>
+    private static void JoinRaisedRuns(List<GlyphBox> chars, List<(int Start, int End, Band Band)> clusters, float refHeight)
+    {
+        if (!Enumerable.Range(1, clusters.Count - 1).Any(OverlapsPrevious)) return;
+
+        var byOrder = new int[chars.Max(c => c.Order) + 1];   // -1: lifted out, or in a blank cluster
+        Array.Fill(byOrder, -1);
+        for (int i = 0; i < chars.Count; i++) byOrder[chars[i].Order] = i;
+
+        for (int k = clusters.Count - 1; k > 0; k--)
+        {
+            if (!OverlapsPrevious(k) || !(BelongsTo(k - 1, k) || BelongsTo(k, k - 1))) continue;
+            clusters[k - 1] = (clusters[k - 1].Start, clusters[k].End, BandOf(chars, clusters[k - 1].Start, clusters[k].End));
+            clusters.RemoveAt(k);
+        }
+
+        bool OverlapsPrevious(int k) => clusters[k - 1].Band.Bottom > clusters[k].Band.Top;
+
+        // Every run of text in the narrower cluster must have a glyph of the line directly before or after it.
+        // A line with a single raised glyph has only such runs too, and that glyph can be clustered with the
+        // subscripts of the line above. Such a cluster belongs to two lines and must not join them.
+        bool BelongsTo(int cluster, int line)
+        {
+            if (Width(cluster) > Width(line) || !HasLetters(cluster)) return false;
+            foreach (var (first, last) in RunsOf(cluster))
+                if (!IsBeside(first, last, line) || BreaksBefore(first, last, line)) return false;
+            int beyond = line + (line - cluster);
+            if (Count(line) >= Count(cluster) || beyond < 0 || beyond >= clusters.Count) return true;
+            foreach (var (first, last) in RunsOf(line))
+                if (IsBeside(first, last, beyond)) return false;
+            return true;
+        }
+
+        // Whether the text goes on in the other cluster to the left of where this run started. A subscript goes
+        // back under its superscript, but no further; the next line does.
+        bool BreaksBefore(int first, int last, int other)
+            => At(last + 1, other) is { } next && next.Left < chars[byOrder[first]].Left - refHeight;
+
+        // Accents and commas alone are left to DissolveBridges, which looks at the letters around each.
+        bool HasLetters(int cluster)
+        {
+            for (int i = clusters[cluster].Start; i < clusters[cluster].End; i++)
+                if (chars[i].Height >= refHeight * PunctuationHeightFraction) return true;
+            return false;
+        }
+
+        int Count(int cluster) => clusters[cluster].End - clusters[cluster].Start;
+
+        float Width(int cluster) => clusters[cluster].Band.Right - clusters[cluster].Band.Left;
+
+        // The stretches of unbroken text in a cluster, by the order of their first and last glyph.
+        IEnumerable<(int First, int Last)> RunsOf(int cluster)
+        {
+            for (int i = clusters[cluster].Start; i < clusters[cluster].End; i++)
+            {
+                int first = chars[i].Order, last = first;
+                if (At(first - 1, cluster) is not null) continue;
+                while (At(last + 1, cluster) is not null) last++;
+                yield return (first, last);
+            }
+        }
+
+        bool IsBeside(int first, int last, int cluster)
+            => (At(first - 1, cluster) is { } before && Follows(before, chars[byOrder[first]]))
+                || (At(last + 1, cluster) is { } after && Follows(chars[byOrder[last]], after));
+
+        GlyphBox? At(int order, int cluster)
+            => order >= 0 && order < byOrder.Length && byOrder[order] is var i && i >= clusters[cluster].Start && i < clusters[cluster].End
+                ? chars[i] : null;
+
+        bool Follows(in GlyphBox a, in GlyphBox b) => (a.Left + a.Right) * 0.5f < b.Left && b.Left - a.Right <= refHeight;
+    }
+
+    /// <summary>
     /// The clusters' bands, without the ones that only bridge two lines: low subscripts of the line
     /// above (the n in d with subscript Γₙ) that fell past the split threshold, clustered with raised
     /// glyphs of the line below. Such a band has no glyph of its own, since each overlaps the line
@@ -1401,7 +1480,11 @@ public static class LineDetector
         if (clusters.Count == 0) return [];
 
         // Not for math, where the parts of stacked rows overlap by design.
-        if (excludeOversizeSpanners) (chars, clusters) = ReturnMarks(chars, oversize, clusters, refHeight);
+        if (excludeOversizeSpanners)
+        {
+            (chars, clusters) = ReturnMarks(chars, oversize, clusters, refHeight);
+            JoinRaisedRuns(chars, clusters, refHeight);
+        }
         var bands = excludeOversizeSpanners ? DissolveBridges(chars, clusters, refHeight) : clusters.ConvertAll(c => c.Band);
 
         // Re-attach the lifted oversize glyphs. Each glyph's span and target line are

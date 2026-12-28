@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.108.0 — lines with formulas keep all their words, hats and superscripts (2026-12-28)
+
+- **Fix: words beside an inline formula could be in no block (#268)** — for a short line such as "where
+  Δ = πᵢⱼ and", the PP-DocLayout models may return a box for the formula only, so rail skipped the words and
+  exports dropped them. Such a `BlockRole.InlineMath` block now becomes a `BlockRole.Text` block over the
+  whole line, and the line's other formulas are merged into it. Formulas inside a paragraph, or with no words
+  beside them, are unchanged.
+- **Fix: in tightly set text, accents still went to the line above (#268)** — a hat level with the subscripts
+  of that line was taken for one of its marks. An accent right over the letter next to it in the text now goes
+  to that letter's line.
+- **Fix: superscripts could form a line of their own (#268)** — when they stood clear of the letters, as the
+  (t+1) of a μ̂ with a subscript too. They now join the line whose characters they stand beside in the text.
+  This also brings back limits under "lim" and "max", parts of fractions, and subscripts in tables.
+
 ## 0.107.2 — a subscript's comma stays on its line in tight text too (2026-12-28)
 
 - **Fix: in tightly set text, the comma of a low subscript still joined the line below (#266)** — a tall
