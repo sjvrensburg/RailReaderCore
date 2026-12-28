@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.107.0 — accents stay with their letters (2026-12-28)
+
+- **Fix: hats, bars and other accents no longer become lines of their own (#262)** — an accent can stand
+  clear of its line, and 0.106.0 left any band holding one alone. Such a mark now goes to the line of the
+  letter nearest to it, above the first line of a paragraph too. This also covers accented capitals in
+  names ("Štrumbelj") whose font draws the accent separately.
+
 ## 0.106.0 — Large subscripts stay on their line (2026-12-28)
 
 - **Fix: paragraphs with large subscripts could still gain a line (#259)** — in tightly set text, the

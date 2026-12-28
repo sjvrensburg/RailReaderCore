@@ -760,4 +760,40 @@ public class LineDetectorTests
 
         Assert.Equal(3, DetectText(boxes, width: 320).Count);
     }
+
+    [Fact]
+    public void Hat_InABandWithSubscripts_GoesToItsLetter()
+    {
+        // #262: low glyphs of the line above, and a hat that clears the whole line below.
+        var boxes = TwoTightLines();
+        for (int i = 0; i < 6; i++) boxes.Add(new CharBox(boxes.Count, 60 + i * 20, 184.4f, 62 + i * 20, 186.7f));
+        boxes.Add(new CharBox(boxes.Count, 190, 186.3f, 192, 187.6f));   // the line below starts at 187.8
+
+        var lines = DetectText(boxes);
+
+        Assert.Equal(2, lines.Count);
+        Assert.Equal(186.7f, lines[0].Y + lines[0].Height / 2, 0.01f);
+        Assert.Equal(186.3f, lines[1].Y - lines[1].Height / 2, 0.01f);
+    }
+
+    [Fact]
+    public void Hat_AboveTheFirstLine_IsNotALine()
+    {
+        var boxes = TwoTightLines();
+        boxes.Add(new CharBox(boxes.Count, 90, 174.8f, 93, 176.1f));
+
+        var lines = DetectText(boxes);
+
+        Assert.Equal(2, lines.Count);
+        Assert.Equal(174.8f, lines[0].Y - lines[0].Height / 2, 0.01f);
+    }
+
+    [Fact]
+    public void PageNumberBelowAFooter_StaysApart()
+    {
+        // Overlaps the last line and has glyphs beside it, but is not a mark.
+        var boxes = TwoTightLines();
+        boxes.Add(new CharBox(boxes.Count, 46, 193, 49, 199));
+        Assert.Equal(3, DetectText(boxes).Count);
+    }
 }
