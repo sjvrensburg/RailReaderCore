@@ -119,12 +119,11 @@ public sealed class PdfAnnotationReader
     }
 
     /// <summary>
-    /// False for an annotation of a subtype the reader maps but which it leaves out all the same: ink of
-    /// fewer than two points (a dot), which <see cref="FreehandAnnotation"/> can't hold. The writer must not
-    /// take its absence from the model for a deletion (#254).
+    /// False for an annotation of a subtype the reader maps but which it leaves out all the same: ink
+    /// with no points. The writer must not take its absence from the model for a deletion (#254).
     /// </summary>
     internal static bool IsSurfaced(IntPtr annot)
-        => FPDFAnnot_GetSubtype(annot) != FPDF_ANNOT_INK || ReadInkStrokeLengths(annot).Sum() >= 2;
+        => FPDFAnnot_GetSubtype(annot) != FPDF_ANNOT_INK || ReadInkStrokeLengths(annot).Count > 0;
 
     /// <summary>The number of points in each non-empty stroke, in the order <see cref="ReadInk"/> joins them.</summary>
     internal static List<int> ReadInkStrokeLengths(IntPtr annot)
@@ -183,8 +182,8 @@ public sealed class PdfAnnotationReader
             case FPDF_ANNOT_INK:
             {
                 var points = ReadInk(annot, tx);
-                if (points.Count < 2) return null;
-                var ink = new FreehandAnnotation { Points = points };
+                if (points.Count == 0) return null;
+                var ink = new FreehandAnnotation { Points = points, StrokeLengths = ReadInkStrokeLengths(annot) };
                 if (FPDFAnnot_GetBorder(annot, out _, out _, out float bw) && bw > 0) ink.StrokeWidth = bw;
                 return ink;
             }

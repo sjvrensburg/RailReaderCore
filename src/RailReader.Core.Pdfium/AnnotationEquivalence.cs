@@ -64,6 +64,10 @@ internal static class AnnotationEquivalence
                 return true;
             case FreehandAnnotation fa when b is FreehandAnnotation fb:
                 if (fa.Points.Count != fb.Points.Count) return false;
+                // Null is "not specified" (ink from a host or sidecar that predates stroke lengths), not
+                // "one stroke": it must neither duplicate the PDF's copy nor join its strokes.
+                if (fa.StrokeLengths is not null && fb.StrokeLengths is not null && !fa.Strokes().SequenceEqual(fb.Strokes()))
+                    return false;
                 for (int i = 0; i < fa.Points.Count; i++)
                     if (!Close(fa.Points[i].X, fb.Points[i].X) || !Close(fa.Points[i].Y, fb.Points[i].Y)) return false;
                 return true;
