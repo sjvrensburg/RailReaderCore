@@ -1,0 +1,17 @@
+<Solution>
+  <Project Path="PerfHarness/PerfHarness.csproj" />
+  <Project Path="deskew-probe/DeskewProbe.csproj" />
+  <Project Path="gpu-pipeline-probe/GpuPipelineProbe.csproj" />
+  <Project Path="gpu-threshold-probe/GpuThresholdProbe.csproj" />
+  <Project Path="layout-probe/LayoutProbe.csproj" />
+  <Project Path="line-eval/LineEval.csproj" />
+  <Project Path="ocr-cost-probe/OcrCostProbe.csproj" />
+  <Project Path="order-eval/OrderEval.csproj" />
+  <Project Path="rail-frame-probe/RailFrameProbe.csproj" />
+  <Project Path="rotation-probe-pdfpig/RotationProbePdfPig.csproj" />
+  <Project Path="rotation-probe/RotationProbe.csproj" />
+  <Project Path="table-row-eval/TableRowEval.csproj" />
+  <Project Path="vlm-aot-probe/vlm-aot-probe.csproj" />
+  <Project Path="webgpu-diag/WebGpuDiag.csproj" />
+  <Project Path="webgpu-probe/WebGpuProbe.csproj" />
+</Solution>

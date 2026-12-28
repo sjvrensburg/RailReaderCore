@@ -15,8 +15,8 @@ namespace RailReader.Export;
 /// The text-service contract keeps the marker — a consumer that wants the distinction can
 /// act on it. Markdown is the wrong place for it, so it is dropped here, along with the
 /// rest of the invisible-control class it belongs to: C0/C1 controls other than tab, LF
-/// and CR (which carry real layout), DEL, and the soft hyphen U+00AD, which is the same
-/// bug wearing a different code point.
+/// and CR (which carry real layout), DEL, the soft hyphen U+00AD, which is the same
+/// bug wearing a different code point, and the noncharacters U+FFFE and U+FFFF.
 /// </remarks>
 internal static class MarkdownText
 {
@@ -131,5 +131,6 @@ internal static class MarkdownText
         (c < ' ' && c is not ('\t' or '\n' or '\r'))   // C0 controls, incl. PDFium's U+0002
         || c == '\u007F'                                // DEL
         || (c >= '\u0080' && c <= '\u009F')             // C1 controls
-        || c == '\u00AD';                               // soft hyphen
+        || c == '\u00AD'                                // soft hyphen
+        || c == '\uFFFE' || c == '\uFFFF';              // noncharacters: PDFium 162 for an unmapped glyph
 }

@@ -10,7 +10,7 @@ namespace RailReader.Core.Tests;
 /// <summary>
 /// Annotations written by <see cref="PdfAnnotationWriter.WriteReconciled"/> end up as indirect
 /// objects referenced from <c>/Annots</c> (ISO 32000-1 Table 30), not as the direct dictionaries
-/// PDFium's <c>FPDFPage_CreateAnnot</c> leaves there — MuPDF/PyMuPDF does not see direct ones at all
+/// PDFium's <c>FPDFPage_CreateAnnot</c> left there before 162 — MuPDF/PyMuPDF does not see direct ones at all
 /// (RailMark #55). <see cref="PdfReplyLinker"/> does the promotion in its incremental-update post-pass.
 /// </summary>
 public class PdfAnnotationIndirectTests
@@ -89,18 +89,12 @@ public class PdfAnnotationIndirectTests
     [Fact]
     public void LegacyDirectNote_IsPromoted_WhenEdited()
     {
-        // AddAuthoredAnnotations has no post-pass, so it leaves the direct dictionary PDFium made,
-        // as WriteReconciled did before promotion — the shape of a file an older version saved.
-        var legacy = new PdfAnnotationWriter().AddAuthoredAnnotations(Plain(),
-            AnnotationTestHelpers.OnePage(new TextNoteAnnotation { X = 100, Y = 100, Text = "old", Author = "Alice", NativeId = "n-1" }));
-        Assert.Contains(AnnotsArrays(legacy), a => a.Contains("<<"));
-
+        var legacy = LegacyTwoPages();
         var file = new PdfAnnotationReader().Read(legacy);
-        var note = Assert.Single(file.Pages[0]);
-        note.Author = "Bob";
+        Assert.Single(file.Pages[0]).Author = "Bob";
         var edited = new PdfAnnotationWriter().WriteReconciled(legacy, file);
 
-        AssertAllIndirect(edited, 1);
+        AssertAllIndirect(edited, 3);
         var back = Assert.Single(ReadBack(edited));
         Assert.Equal("Bob", back.Author);
         Assert.Equal("n-1", back.NativeId);
@@ -152,17 +146,15 @@ public class PdfAnnotationIndirectTests
 
     // --- #186: direct dictionaries a save didn't write are promoted too ---
 
-    /// <summary>Legacy (pre-0.79.1) direct notes on pages 0 and 1, as an older version saved them.</summary>
-    private static byte[] LegacyTwoPages(byte[]? source = null, string? password = null)
+    /// <summary>
+    /// Files as an older version saved them: note n-1 on page 0, note n-2 and highlight n-3 on page 1,
+    /// all direct dictionaries. Saved by 0.102.0 with PDFium 147 (<c>AddAuthoredAnnotations</c>, which has
+    /// no post-pass). They are fixtures because PDFium 162 makes the annotations it creates indirect, so
+    /// the shape can no longer be produced here, though readers' files still have it.
+    /// </summary>
+    private static byte[] LegacyTwoPages(string name = "direct-annots.pdf", string? password = null)
     {
-        var file = new AnnotationFile();
-        file.Pages[0] = [new TextNoteAnnotation { X = 100, Y = 100, Text = "p1", Author = "Alice", NativeId = "n-1" }];
-        file.Pages[1] =
-        [
-            new TextNoteAnnotation { X = 100, Y = 100, Text = "p2a", Author = "Alice", NativeId = "n-2" },
-            new HighlightAnnotation { Rects = [new HighlightRect(72, 200, 80, 16)], Author = "Alice", NativeId = "n-3" },
-        ];
-        var legacy = new PdfAnnotationWriter().AddAuthoredAnnotations(source ?? Plain(), file, password);
+        var legacy = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "fixtures", "legacy-annots", name));
         Assert.Equal(2, AnnotsArrays(legacy, password).Count(a => a.Contains("<<")));
         return legacy;
     }
@@ -172,7 +164,7 @@ public class PdfAnnotationIndirectTests
     {
         // One key for the whole file, so the encrypted strings move into new objects unchanged.
         const string pw = TestFixtures.EncryptedPdfPassword;
-        var legacy = LegacyTwoPages(File.ReadAllBytes(TestFixtures.GetEncryptedTestPdfPath()), pw);
+        var legacy = LegacyTwoPages("direct-annots-aes256.pdf", pw);
         var file = new PdfAnnotationReader().Read(legacy, pw);
         Assert.Single(file.Pages[0]).Author = "Bob";
 
@@ -189,7 +181,7 @@ public class PdfAnnotationIndirectTests
     {
         // Strings are keyed by object number before AES-256: moving a dictionary would garble them.
         const string pw = TestFixtures.EncryptedPdfPassword;
-        var legacy = LegacyTwoPages(File.ReadAllBytes(TestFixtures.GetAes128TestPdfPath()), pw);
+        var legacy = LegacyTwoPages("direct-annots-aes128.pdf", pw);
         var file = new PdfAnnotationReader().Read(legacy, pw);
         Assert.Single(file.Pages[0]).Author = "Bob";
 

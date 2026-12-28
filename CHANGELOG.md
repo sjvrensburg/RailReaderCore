@@ -1,5 +1,42 @@
 # Changelog
 
+## 0.103.0 — INT8-only installs export with layout again; PDFium 162 (2026-12-28)
+
+- **Fix: an install with only Heron INT8 exported with no layout analysis on a CPU without VNNI**
+  (regression in 0.102.0). #243 made those CPUs look for the FP32 file and nothing else, so an
+  install that carries just the INT8 file (what railreader2 ships) found no model at all. The INT8
+  file is now used when the FP32 one is missing, and export warns that it misses formulas,
+  captions, algorithms and titles there. `LayoutModelLocator.FindModelPath()` had the same fault.
+  - New `LayoutModelRegistry.CpuCandidates(architecture)`: every file worth loading on this CPU,
+    best first. New `LayoutModelLocator.FindCpuModel(architecture)`: the first of those on disk, with
+    its descriptor. Hosts should use it instead of probing for one file name. New
+    `LayoutModelRegistry.IsDegradedOnThisCpu(descriptor)`, for telling the user.
+  - AVX-512 VNNI is now read from CPUID, so Windows and Intel macOS recognise CPUs that have only
+    that variant (Zen 4, Ice Lake) and keep the faster INT8 model. 0.102.0 could tell on Linux only.
+  - `LayoutModelRegistry.Heron` now carries a SHA-256.
+
+- **PDFium 162.0.8230** (was 147.0.7690, held back by PDFtoImage 5.2; #249). `Renderer.Skia` now
+  references the `bblanchon.PDFium.*` packages itself. SkiaSharp stays at 3.119. Compared with 147 on
+  177 pages of 60 papers: 138 extract identical text, 37 differ only in whitespace (mostly a space
+  kept at a line end, or a thin space inside a formula dropped), 2 differ in characters. Rendering is
+  the same apart from anti-aliasing. Two things a host may notice:
+  - a glyph with no Unicode mapping can now extract as U+FFFF; Markdown export strips it;
+  - annotations PDFium creates are now indirect objects from the start. Core still repairs files
+    that older versions saved with direct ones.
+
+- **Export joins a paragraph the layout model cut inside a word (#248)** — PP-DocLayoutV4 can box the
+  two lines of a short paragraph separately, and "English-" / "to-German" then came out as two
+  paragraphs without the hyphen. A text block that ends in a line-break hyphen is now joined to the
+  next text block when the page's text runs straight on, which also covers a word broken across
+  columns. (`Englishto-German` in a host on this version means its `RailReader.Export` package is
+  older than 0.102.0.)
+
+- `scripts/download-model.sh` verifies every model's SHA-256, never leaves a failed download behind
+  under the model's name, takes PP-DocLayoutV3 from our own mirror (same file), and by default fetches
+  Heron FP32 on a CPU without VNNI.
+
+Additive API only.
+
 ## 0.102.0 — Heron INT8 guard for non-VNNI CPUs, compound hyphens in export (2026-12-10)
 
 - **Export keeps the hyphen of a compound split at a line end (#244)** — "English-" / "to-German"

@@ -25,6 +25,12 @@
 
   <ItemGroup>
     <PackageReference Include="PDFtoImage" Version="5.2.*" />
+    <!-- PDFtoImage 5.2 depends on PDFium 147, and later PDFtoImage releases need SkiaSharp 4, so the
+         native library is referenced directly to keep it current (#249). Exact versions: a PDFium
+         change can move text extraction, so each bump is tested, never floated. -->
+    <PackageReference Include="bblanchon.PDFium.Linux" Version="162.0.8230" />
+    <PackageReference Include="bblanchon.PDFium.Win32" Version="162.0.8230" />
+    <PackageReference Include="bblanchon.PDFium.macOS" Version="162.0.8230" />
     <PackageReference Include="SkiaSharp" Version="3.119.*" />
     <PackageReference Include="SkiaSharp.NativeAssets.Linux" Version="3.119.*" />
     <PackageReference Include="SkiaSharp.NativeAssets.Win32" Version="3.119.*" />

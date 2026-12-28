@@ -64,6 +64,41 @@ public class MarkdownExportOverlapTests
         Assert.False(texts.ContainsKey(1)); // nothing of its own: dropped, not emitted empty
     }
 
+    /// <summary>Two lines, the first broken at a hyphen (the marker takes the newline's place), each its own block.</summary>
+    private static (PageText Page, List<LayoutBlock> Blocks) SplitAtHyphen(string first, string second, BlockRole secondRole = BlockRole.Text)
+    {
+        var rows = MakePage(first, second);
+        var page = new PageText(first + '\u0002' + second,
+            [.. rows.CharBoxes, new CharBox(first.Length, 50 + first.Length * 8, 100, 58 + first.Length * 8, 116)]);
+        return (page, [Block(45, 95, 300, 22), Block(45, 117, 300, 22, secondRole)]);
+    }
+
+    [Theory]
+    [InlineData("handled the English", "to-German task", "handled the English-to-German task")]
+    [InlineData("the model is inter", "pretable in practice", "the model is interpretable in practice")]
+    public void ParagraphSplitInsideAWord_IsJoined(string first, string second, string expected)
+    {
+        // PP-DocLayoutV4 boxed the two lines of such a paragraph separately (#248).
+        var (page, blocks) = SplitAtHyphen(first, second);
+        var texts = MarkdownExportService.BlockTexts(page, blocks);
+        var md = PageMarkdownBuilder.Build(blocks, new Dictionary<int, int>(), texts, null, null);
+        Assert.Equal(expected, md.Trim());
+    }
+
+    [Fact]
+    public void SplitWord_IsNotJoinedToAnotherRoleOrToTextThatDoesNotFollowIt()
+    {
+        var (page, blocks) = SplitAtHyphen("the model is inter", "pretable in practice", BlockRole.Caption);
+        Assert.Equal(2, MarkdownExportService.BlockTexts(page, blocks).Count);
+
+        // Read next, but the page's text does not run from the one into the other.
+        (page, blocks) = SplitAtHyphen("the model is inter", "pretable in practice");
+        var unrelated = new PageText(page.Text.Replace('\u0002', '\n') + "x\u0002",
+            [.. page.CharBoxes.Where(c => page.Text[c.Index] != '\u0002'),
+             new CharBox(page.Text.Length + 1, 200, 100, 208, 116)]);
+        Assert.Equal(2, MarkdownExportService.BlockTexts(unrelated, blocks).Count);
+    }
+
     [Fact]
     public void BoxReadLast_KeepsOnlyTheTextNoEarlierBoxHas()
     {

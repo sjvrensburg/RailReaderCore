@@ -84,7 +84,7 @@ internal readonly record struct CaretRetype(float Width, float Height, float R, 
 ///
 /// <para>PDFium can create and edit annotation dictionaries but exposes no way to store an
 /// <i>indirect reference</i> in them, which is what <c>/IRT</c> is — and the annotations it creates
-/// are <i>direct</i> dictionaries inside the page's <c>/Annots</c> array, so there is no object to
+/// (before PDFium 162, which makes them indirect) are <i>direct</i> dictionaries inside the page's <c>/Annots</c> array, so there is no object to
 /// point at. This is the minimal raw-PDF post-pass the gap needs. It finds the marked annotation
 /// dictionaries in the saved bytes, <b>promotes</b> a direct parent to an indirect object (the
 /// array element becomes a reference to it), adds <c>/IRT</c> and <c>/RT /R</c> to each reply, and
