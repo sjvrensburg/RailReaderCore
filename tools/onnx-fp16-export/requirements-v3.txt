@@ -1,4 +1,4 @@
-transformers>=5
+transformers>=5.25.0
 onnx
 onnxruntime
 onnxsim
