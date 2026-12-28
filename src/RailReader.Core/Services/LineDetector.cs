@@ -289,6 +289,11 @@ public static class LineDetector
     /// subscripts of the line above, at most 14% (#264).</summary>
     private const float MarkBesideMinOverlap = 0.25f;
 
+    /// <summary>A letter with more of its height than this in the line its accent was clustered with is itself in
+    /// the wrong line. In real papers such letters have 81% or more there; those whose accent strayed, at most
+    /// 69% (#268).</summary>
+    private const float StrayLetterOverlap = 0.75f;
+
     /// <summary>A band lower than this share of the text height holds no visible glyph.</summary>
     private const float BlankBandFraction = 0.01f;
 
@@ -1026,11 +1031,13 @@ public static class LineDetector
     /// text if that glyph is level with it, and more so than the one on its other side.
     /// <para>
     /// Position alone does not tell a comma from an accent, which can be level with a descender of the line
-    /// above. The accent's neighbours in the text are the letters of its own line, below it.
+    /// above. The accent's neighbours in the text are the letters of its own line, below it. An accent that
+    /// stands right over the letter next to it in the text goes to that letter's line (#268). The letter may
+    /// be a tall one, such as β, that was lifted out of the clustering (<paramref name="lifted"/>).
     /// </para>
     /// </summary>
     private static (List<GlyphBox> Chars, List<(int Start, int End, Band Band)> Clusters) ReturnMarks(
-        List<GlyphBox> chars, List<(int Start, int End, Band Band)> clusters, float refHeight)
+        List<GlyphBox> chars, List<GlyphBox>? lifted, List<(int Start, int End, Band Band)> clusters, float refHeight)
     {
         float markHeight = refHeight * PunctuationHeightFraction;
         var byOrder = new int[chars.Max(c => c.Order) + 1];   // -1: lifted out, or in a blank cluster
@@ -1048,6 +1055,12 @@ public static class LineDetector
         foreach (int i in byOrder)
         {
             if (i < 0 || chars[i].Height >= markHeight) continue;
+            if (LineOfLetterUnder(i) is { } letterLine)
+            {
+                target[i] = letterLine;
+                any |= letterLine != line[i];
+                continue;
+            }
             float own = 0, other = MarkBesideMinOverlap;
             foreach (int step in (ReadOnlySpan<int>)[-1, 1])
             {
@@ -1076,6 +1089,56 @@ public static class LineDetector
             result.Add((start, regrouped.Count, BandOf(regrouped, start, regrouped.Count)));
         }
         return (regrouped, result);
+
+        // The line of the letter that a mark stands over as its accent, if the letter is next to it in the text.
+        int? LineOfLetterUnder(int i)
+        {
+            var mark = chars[i];
+            var before = TextLetter(i, -1);
+            var after = TextLetter(i, 1);
+            return LineIfUnder(after, before) ?? LineIfUnder(before, after);
+
+            int? LineIfUnder((GlyphBox Glyph, int? Line)? letter, (GlyphBox Glyph, int? Line)? other)
+            {
+                if (letter is not { } l || l.Glyph.DeskMidY <= mark.DeskBottom || !InColumnOf(l.Glyph)) return null;
+                if (l.Glyph.DeskTop - mark.DeskBottom > refHeight * MaxAccentGap) return null;
+                // A low subscript i can fall to the next line. Its dot is then the part that is in the right one.
+                if (Overlap(clusters[line[i]].Band, l.Glyph) > l.Glyph.Height * StrayLetterOverlap) return null;
+                // With the text's other glyph right above the mark, this is vertical text and the mark a bracket.
+                if (other is { } o && o.Glyph.DeskMidY < mark.DeskTop && InColumnOf(o.Glyph)) return null;
+                return l.Line;
+            }
+
+            bool InColumnOf(in GlyphBox g) => Math.Min(mark.Right, g.Right) - Math.Max(mark.Left, g.Left)
+                >= Math.Min(mark.Right - mark.Left, g.Right - g.Left) * 0.5f;
+        }
+
+        // The first glyph before or after this one in the text that is not a mark, with its line. It may be lifted out.
+        (GlyphBox Glyph, int? Line)? TextLetter(int i, int step)
+        {
+            int o = chars[i].Order + step;
+            while (o >= 0 && o < byOrder.Length && byOrder[o] >= 0 && chars[byOrder[o]].Height < markHeight) o += step;
+            if (o >= 0 && o < byOrder.Length && byOrder[o] >= 0) return (chars[byOrder[o]], line[byOrder[o]]);
+            if (lifted is not null)
+                foreach (var g in lifted)
+                    if (g.Order == o) return (g, LineOfLifted(g));
+            return null;
+        }
+
+        // The line that covers most of a lifted glyph, if any does.
+        int? LineOfLifted(in GlyphBox g)
+        {
+            int? best = null;
+            float most = 0;
+            for (int k = 0; k < clusters.Count; k++)
+            {
+                float overlap = Overlap(clusters[k].Band, g);
+                if (overlap > most) (most, best) = (overlap, k);
+            }
+            return best;
+        }
+
+        static float Overlap(in Band b, in GlyphBox g) => Math.Min(b.Bottom, g.DeskBottom) - Math.Max(b.Top, g.DeskTop);
 
         // The nearest glyph before or after this one in the text that is not a mark itself, unless there
         // is a gap on the way, such as the end of the line.
@@ -1338,7 +1401,7 @@ public static class LineDetector
         if (clusters.Count == 0) return [];
 
         // Not for math, where the parts of stacked rows overlap by design.
-        if (excludeOversizeSpanners) (chars, clusters) = ReturnMarks(chars, clusters, refHeight);
+        if (excludeOversizeSpanners) (chars, clusters) = ReturnMarks(chars, oversize, clusters, refHeight);
         var bands = excludeOversizeSpanners ? DissolveBridges(chars, clusters, refHeight) : clusters.ConvertAll(c => c.Band);
 
         // Re-attach the lifted oversize glyphs. Each glyph's span and target line are
