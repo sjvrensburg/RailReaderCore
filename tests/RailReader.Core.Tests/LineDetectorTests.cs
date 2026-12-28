@@ -839,6 +839,86 @@ public class LineDetectorTests
         Assert.Equal(isComma ? 104.40f : 102.30f, lines[1].Y - lines[1].Height / 2, 0.01f);
     }
 
+    /// <summary>
+    /// #268: in tightly set lines the hat of β̂ is near enough to the line above to be clustered with it. The
+    /// β (boxes from a journal article) is tall enough to be lifted out of the clustering; the shorter letter,
+    /// without a descender, is not. PDFs hold the hat before or after its letter.
+    /// </summary>
+    [Theory]
+    [InlineData(553.00f, true)]
+    [InlineData(553.00f, false)]
+    [InlineData(551.10f, true)]
+    [InlineData(551.10f, false)]
+    public void HatClusteredWithTheLineAbove_GoesToItsLetter(float letterBottom, bool hatFirst)
+    {
+        var boxes = new List<CharBox>();
+        void Put(float x, float top, float bottom, float width = 4) => boxes.Add(new CharBox(boxes.Count, x, top, x + width, bottom));
+        for (int i = 0; i < 40; i++) Put(40 + i * 5, i % 5 == 0 ? 533.20f : 535.30f, i % 7 == 0 ? 542.20f : 540.20f);
+        for (int i = 0; i < 40; i++)
+        {
+            if (i != 20) { Put(40 + i * 5, 546.20f, 551.10f); continue; }
+            if (hatFirst) Put(140.5f, 541.10f, 542.85f, 3);
+            Put(140, 543.88f, letterBottom);
+            if (!hatFirst) Put(140.5f, 541.10f, 542.85f, 3);
+        }
+
+        var lines = LineDetector.DetectLines(
+            new LayoutBlock { Role = BlockRole.Text, BBox = new BBox(35, 530, 220, 26) }, boxes, [], 0, 0, 1, 1);
+
+        Assert.Equal(2, lines.Count);
+        Assert.Equal(542.20f, lines[0].Y + lines[0].Height / 2, 0.01f);
+        Assert.Equal(541.10f, lines[1].Y - lines[1].Height / 2, 0.01f);
+        Assert.Equal(letterBottom, lines[1].Y + lines[1].Height / 2, 0.01f);
+    }
+
+    [Fact]
+    public void ClosingBracketOfVerticalText_StaysWithTheGlyphItCloses()
+    {
+        // Boxes from a newspaper title set downwards: 西进』的. The bracket is over the 的, and nearer to it.
+        List<CharBox> boxes =
+        [
+            new(0, 966.9f, 284.8f, 996.4f, 312.0f), new(1, 966.4f, 318.8f, 996.6f, 348.9f),
+            new(2, 966.5f, 356.3f, 996.7f, 366.1f), new(3, 968.5f, 372.4f, 995.5f, 402.9f),
+        ];
+
+        var lines = LineDetector.DetectLines(
+            new LayoutBlock { Role = BlockRole.Title, BBox = new BBox(960, 280, 42, 130) }, boxes, [], 0, 0, 1, 1);
+
+        Assert.Equal(3, lines.Count);
+        Assert.Equal(366.1f, lines[1].Y + lines[1].Height / 2, 0.01f);
+        Assert.Equal(372.4f, lines[2].Y - lines[2].Height / 2, 0.01f);
+    }
+
+    [Fact]
+    public void DotOfASubscriptThatFellToTheNextLine_StaysInItsOwn()
+    {
+        // The body and dot of the i of δᵢⱼ, from a paper. The body is so low that it is clustered with the second
+        // line. If the dot, a glyph of its own in some fonts, followed it, the two lines would overlap by more
+        // than half and become one.
+        var boxes = new List<CharBox>();
+        void Put(float x, float top, float bottom, float width = 4) => boxes.Add(new CharBox(boxes.Count, x, top, x + width, bottom));
+        for (int i = 0; i < 40; i++)
+        {
+            if (i % 13 == 6) Put(40 + i * 5, 154.60f, 161.50f);
+            else Put(40 + i * 5, i % 5 == 0 ? 150.60f : 152.60f, 157.10f);
+            if (i != 20) continue;
+            Put(145, 157.70f, 162.20f, 2);
+            Put(145.5f, 156.00f, 156.80f, 1);
+        }
+        for (int i = 0; i < 40; i++)
+        {
+            if (i % 5 == 0) Put(40 + i * 5, 160.70f, 167.20f);
+            else Put(40 + i * 5, 165.60f, 170.10f);
+        }
+
+        var lines = LineDetector.DetectLines(
+            new LayoutBlock { Role = BlockRole.Text, BBox = new BBox(35, 148, 220, 28) }, boxes, [], 0, 0, 1, 1);
+
+        Assert.Equal(2, lines.Count);
+        Assert.Equal(161.50f, lines[0].Y + lines[0].Height / 2, 0.01f);
+        Assert.Equal(157.70f, lines[1].Y - lines[1].Height / 2, 0.01f);
+    }
+
     [Fact]
     public void Hat_AboveTheFirstLine_IsNotALine()
     {
