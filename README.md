@@ -8,22 +8,30 @@ Portable libraries powering [RailReader2](https://github.com/sjvrensburg/railrea
 |---|---|---|
 | `RailReader.Core` | Portable abstractions, models, controllers, rail-navigation, line detection, search, annotations, reading-order resolvers | none (system only) |
 | `RailReader.Core.Pdfium` | Desktop PDFium implementations of the Core interfaces + filesystem-backed `AppConfig` / `AnnotationService` / `ConsoleLogger` / `LayoutModelLocator` | PDFium native libraries |
-| `RailReader.Core.Analysis` | ONNX-backed `ILayoutAnalyzer` implementations (PP-DocLayoutV3, PP-DocLayout-S, Docling Heron) | `Microsoft.ML.OnnxRuntime` |
+| `RailReader.Core.Analysis` | ONNX-backed `ILayoutAnalyzer` implementations (PP-DocLayoutV3, PP-DocLayoutV4, PP-DocLayout-S, Docling Heron) | `Microsoft.ML.OnnxRuntime`, `NetTopologySuite` |
+| `RailReader.Core.Analysis.WebGpu` | Opt-in GPU acceleration for the analyzers (`WebGpuAccelerator`) | `Microsoft.ML.OnnxRuntime.EP.WebGpu` |
+| `RailReader.Core.PdfPig` | Pure-managed text, link, outline and ruling services, no PDFium | `PdfPig` |
 | `RailReader.Core.Vlm.OpenAI` | `IVlmService` for OpenAI-compatible chat-completions endpoints (OpenAI, Ollama, vLLM, LightOnOCR, …) | `OpenAI` |
 | `RailReader.Core.Vlm.Anthropic` | `IVlmService` for Claude via the Anthropic Messages API (select with `VlmEndpointConfig.Provider = VlmProvider.Anthropic`); no SDK, NativeAOT-safe | — |
 | `RailReader.Core.Ocr.RapidOcr` | `IOcrService` for pages with no text layer, via PaddleOCR PP-OCR ONNX models | `RapidOcrNet`, `SkiaSharp` |
-| `RailReader.Renderer.Skia` | SkiaSharp rasterisation + `IPdfServiceFactory` that desktop consumers wire into Core | `SkiaSharp`, `PDFtoImage` |
+| `RailReader.Renderer.Skia` | SkiaSharp rasterisation + `IPdfServiceFactory` that desktop consumers wire into Core | `SkiaSharp`, `PDFtoImage`, `bblanchon.PDFium.*` |
+| `RailReader.Renderer.PdfPigSkia` | PDFium-free rasterisation + `IPdfServiceFactory` | `PdfPig.Rendering.Skia` |
+| `RailReader.Export` | PDF → Markdown pipeline (`MarkdownExportService`) with optional VLM transcription | — |
 
 ## Reference graph
 
 ```
 RailReader.Core              ← no native deps, no IO
   ├─ Core.Pdfium             → Core
+  ├─ Core.PdfPig             → Core
   ├─ Core.Analysis           → Core
+  ├─ Core.Analysis.WebGpu    → Core + Core.Analysis
   ├─ Core.Vlm.OpenAI         → Core
   ├─ Core.Vlm.Anthropic      → Core
   ├─ Core.Ocr.RapidOcr       → Core
-  └─ Renderer.Skia           → Core + Core.Pdfium
+  ├─ Renderer.Skia           → Core + Core.Pdfium
+  ├─ Renderer.PdfPigSkia     → Core + Core.PdfPig
+  └─ Export                  → Core.Pdfium + Core.Analysis(.WebGpu) + Renderer.Skia + Core.Vlm.*
 ```
 
 A future Lite (web/WASM) app would consume `RailReader.Core` only and substitute its own `IPdfService` / `IPdfTextService` / `ILayoutAnalyzer` / `IVlmService` implementations (e.g. PDF.js, ORT-Web, browser fetch).
@@ -37,7 +45,7 @@ Core defines two seams that let any layout-detection model drive RailReader:
   - `ModelOrderResolver` (trusts the analyzer's order hints — default pick for models with `ProvidesReadingOrder=true`)
   - `XYCutPlusPlusResolver` (column-aware recursive XY-cut, default for non-ordering models — handles two/three-column papers and full-width spanners correctly)
 
-Core itself ships a fourth, model-free analyzer: **`TextLayoutAnalyzer`** recovers blocks from
+Core itself ships a fifth, model-free analyzer: **`TextLayoutAnalyzer`** recovers blocks from
 the text layer by bottom-up grouping (Docstrum's idea — thresholds taken from the page's own
 nearest-neighbour spacing rather than constants), with no ONNX runtime, no weights, and no native
 dependency. It gives a web or low-end mobile build a rail pipeline out of the box and any build a
@@ -46,15 +54,16 @@ class signal, so role-keyed features (table-row reading, cell navigation, figure
 auto-scroll stop classes) do nothing — and it needs a text layer, so a scan yields nothing unless
 OCR supplied one.
 
-`Core.Analysis` ships three model-backed analyzers:
+`Core.Analysis` ships four model-backed analyzers:
 
 | Analyzer | Model | Input | Reading order | Notes |
 |---|---|---|---|---|
-| `LayoutAnalyzer` | PP-DocLayoutV3 (RT-DETR) | 800×800 letterbox | model-provided | 25 classes; the existing default for the desktop app (~50 MB) |
+| `LayoutAnalyzer` | PP-DocLayoutV3 (RT-DETR) | 800×800 letterbox | model-provided | 25 classes; also fits rotated outlines (~125 MB) |
+| `PPDocLayoutV4LayoutAnalyzer` | PP-DocLayoutV4 | 800×800 stretch | model-provided | V3's 25 classes plus quadrilateral outlines and page geometry; INT8 for CPU (~64 MB), FP32 for GPU (~136 MB); first choice for Markdown export |
 | `PPDocLayoutSLayoutAnalyzer` | PP-DocLayout-S (PicoDet/GFL) | 1920 longest-edge raster → 480×480 internal | XYCut++ | 23 classes; lightweight (~4.7 MB) — intended detector for future web (WASM/ORT-Web) and mobile builds |
-| `HeronLayoutAnalyzer` | Docling Heron (RT-DETRv2) | 640×640 resize | XYCut++ | 17 classes; broader category space (code, forms, key-value regions) (~164 MB) |
+| `HeronLayoutAnalyzer` | Docling Heron (RT-DETRv2) | 640×640 resize | XYCut++ | 17 classes; broader category space (code, forms, key-value regions); the default, as INT8 (~69 MB), or FP32 (~164 MB) on x86-64 CPUs without VNNI |
 
-Additional analyzers slot in as further `Core.Analysis` types or as separate sibling packages — the existing three are the template.
+Additional analyzers slot in as further `Core.Analysis` types or as separate sibling packages — the existing four are the template.
 
 ## OCR for pages with no text layer
 
@@ -141,15 +150,18 @@ Always use `-c Release` — debug builds are significantly slower on the inferen
 `Core.Analysis` consumers need at least one ONNX layout-detection model on disk:
 
 ```bash
-./scripts/download-model.sh           # default — PP-DocLayoutV3 (~50 MB, Apache-2.0)
+./scripts/download-model.sh           # default — Docling Heron INT8 (~69 MB), or FP32 without VNNI
+./scripts/download-model.sh v4-int8   # PP-DocLayoutV4 INT8 (~64 MB, Apache-2.0)
+./scripts/download-model.sh ppdoc     # PP-DocLayoutV3 (~125 MB, Apache-2.0)
 ./scripts/download-model.sh pps       # PP-DocLayout-S (~4.7 MB, Apache-2.0; lightweight)
-./scripts/download-model.sh heron     # Docling Heron (~164 MB, Apache-2.0)
-./scripts/download-model.sh all       # all three
+./scripts/download-model.sh heron     # Docling Heron FP32 (~164 MB, Apache-2.0)
+./scripts/download-model.sh all       # every model
 ```
 
 PP-DocLayout-S is sourced from [`stefanj0/PP-DocLayout-S-ONNX`](https://huggingface.co/stefanj0/PP-DocLayout-S-ONNX) — a `paddle2onnx` export of the upstream [`PaddlePaddle/PP-DocLayout-S`](https://huggingface.co/PaddlePaddle/PP-DocLayout-S) checkpoint (no official ONNX exists upstream). Override the source by setting `PP_S_ONNX_URL` before running the script.
 
-Files land in `./models/`. The model search order on disk is defined by `Core.Pdfium`'s `LayoutModelLocator` (it walks several well-known locations relative to `AppContext.BaseDirectory` and `AppConfig.ConfigDir`).
+Files land in `./models/`, each verified by SHA-256. To pick a file at run time, use
+`LayoutModelLocator.FindCpuModel(architecture)`: it returns the best installed file for the CPU it runs on. The model search order on disk is defined by `Core.Pdfium`'s `LayoutModelLocator` (it walks several well-known locations relative to `AppContext.BaseDirectory` and `AppConfig.ConfigDir`).
 
 ## License
 
