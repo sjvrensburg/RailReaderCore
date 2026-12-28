@@ -1010,6 +1010,58 @@ public static class LineDetector
     }
 
     /// <summary>
+    /// The clusters' bands, without the ones that only bridge two lines: low subscripts of the line
+    /// above (the n in d with subscript Γₙ) that fell past the split threshold, clustered with raised
+    /// glyphs of the line below. Such a band has no glyph of its own, since each overlaps the line
+    /// above or the line below, so every glyph goes back to the line it overlaps more. A real line
+    /// has glyphs, x-height letters at least, that overlap neither. Where columns are staggered (table
+    /// cells, a caption box over two columns) it can overlap both, but its glyphs are then not beside
+    /// any glyph of those lines, as a subscript is.
+    /// </summary>
+    private static List<Band> DissolveBridges(List<GlyphBox> chars, List<(int Start, int End, Band Band)> clusters,
+        float refHeight)
+    {
+        // Judged against the bands as clustered, so what one line takes in can't affect the next.
+        var bands = clusters.ConvertAll(c => c.Band);
+        var bridges = new List<int>();
+        var hosts = new List<int>();
+        for (int k = 1; k + 1 < clusters.Count; k++)
+        {
+            // A line next to a dissolved band is a host, so it stays.
+            if (bridges.Count > 0 && bridges[^1] == k - 1) continue;
+            hosts.Clear();
+            for (int i = clusters[k].Start; i < clusters[k].End; i++)
+            {
+                float above = OverlapY(clusters[k - 1].Band, chars[i]), below = OverlapY(clusters[k + 1].Band, chars[i]);
+                int host = above >= below ? k - 1 : k + 1;
+                if (Math.Max(above, below) < chars[i].Height * SliverMinOverlap || !IsBeside(chars[i], clusters[host])) break;
+                hosts.Add(host);
+            }
+            if (hosts.Count < clusters[k].End - clusters[k].Start) continue;
+
+            for (int i = 0; i < hosts.Count; i++)
+            {
+                var g = chars[clusters[k].Start + i];
+                var b = bands[hosts[i]];
+                bands[hosts[i]] = new Band(Math.Min(b.Top, g.DeskTop), Math.Max(b.Bottom, g.DeskBottom),
+                    Math.Min(b.Left, g.Left), Math.Max(b.Right, g.Right));
+            }
+            bridges.Add(k);
+        }
+        for (int i = bridges.Count - 1; i >= 0; i--) bands.RemoveAt(bridges[i]);
+        return bands;
+
+        bool IsBeside(in GlyphBox g, in (int Start, int End, Band Band) line)
+        {
+            for (int i = line.Start; i < line.End; i++)
+                if (chars[i].Left - g.Right <= refHeight && g.Left - chars[i].Right <= refHeight) return true;
+            return false;
+        }
+
+        static float OverlapY(in Band b, in GlyphBox g) => Math.Min(b.Bottom, g.DeskBottom) - Math.Max(b.Top, g.DeskTop);
+    }
+
+    /// <summary>
     /// Clusters character bounding boxes by vertical position into text lines.
     /// Returns lines in page-point space (Y measured from page top).
     /// </summary>
@@ -1110,7 +1162,7 @@ public static class LineDetector
         // superscripts and inline math don't fragment a single visual line; math
         // blocks pass a larger multiplier to avoid splitting a stacked equation.
         float splitThreshold = refHeight * splitMultiplier;
-        var bands = new List<Band>();
+        var clusters = new List<(int Start, int End, Band Band)>();
         int clusterStart = 0;
         float clusterSumMidY = chars[0].DeskMidY;
 
@@ -1120,7 +1172,7 @@ public static class LineDetector
             float clusterAvgMidY = clusterSumMidY / clusterCount;
             if (chars[i].DeskMidY - clusterAvgMidY > splitThreshold)
             {
-                bands.Add(BandOf(chars, clusterStart, i));
+                clusters.Add((clusterStart, i, BandOf(chars, clusterStart, i)));
                 clusterStart = i;
                 clusterSumMidY = chars[i].DeskMidY;
             }
@@ -1129,11 +1181,14 @@ public static class LineDetector
                 clusterSumMidY += chars[i].DeskMidY;
             }
         }
-        bands.Add(BandOf(chars, clusterStart, chars.Count));
+        clusters.Add((clusterStart, chars.Count, BandOf(chars, clusterStart, chars.Count)));
 
         // A row of nothing but typed spaces, which PDFium may give a hairline box, is blank.
-        bands.RemoveAll(b => b.Bottom - b.Top < refHeight * BlankBandFraction);
-        if (bands.Count == 0) return [];
+        clusters.RemoveAll(c => c.Band.Bottom - c.Band.Top < refHeight * BlankBandFraction);
+        if (clusters.Count == 0) return [];
+
+        // Not for math, where the parts of stacked rows overlap by design.
+        var bands = excludeOversizeSpanners ? DissolveBridges(chars, clusters, refHeight) : clusters.ConvertAll(c => c.Band);
 
         // Re-attach the lifted oversize glyphs. Each glyph's span and target line are
         // decided against a SNAPSHOT of the clustered line bands, so the outcome is

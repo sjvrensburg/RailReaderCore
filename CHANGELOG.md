@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **Fix: paragraphs with large subscripts could still gain a line (#259)** — in tightly set text, the
+  subscripts of subscripts, or the limits of an integral, were grouped with the raised glyphs of the
+  line below into a band of their own. Each of those glyphs now goes back to the line it belongs to.
+  Table rows with subscripts or fractions benefit too.
+
 ## 0.105.0 — Lines, highlights and exported text right again with PDFium 162 (2026-12-28)
 
 - **Fix: three things PDFium 162 changed by giving spaces boxes with no height (#259; since 0.103.0)**

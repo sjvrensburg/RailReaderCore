@@ -721,4 +721,43 @@ public class LineDetectorTests
         block.BBox = new BBox(90, 90, 200, 60);
         Assert.Single(LineDetector.DetectLines(block, chars, [], 0, 0, 1, 1));
     }
+
+    /// <summary>Two lines 10.5 apart, x-height glyphs 4 high with some ascenders and descenders.</summary>
+    private static List<CharBox> TwoTightLines()
+    {
+        var boxes = new List<CharBox>();
+        foreach (float y in new[] { 179.2f, 189.7f })
+            for (int i = 0; i < 40; i++)
+                boxes.Add(new CharBox(boxes.Count, 40 + i * 5, i % 5 == 0 ? y - 1.9f : y, 44 + i * 5, i % 7 == 0 ? y + 5.9f : y + 4));
+        return boxes;
+    }
+
+    private static List<LineInfo> DetectText(List<CharBox> boxes, float width = 220)
+        => LineDetector.DetectLines(new LayoutBlock { Role = BlockRole.Text, BBox = new BBox(35, 170, width, 35) }, boxes, [], 0, 0, 1, 1);
+
+    [Fact]
+    public void SubscriptsOfASubscript_AndPrimesBelow_GoBackToTheirOwnLines()
+    {
+        // The n of "d_Γₙ" falls past the split threshold, and the raised glyphs of the next line are
+        // near enough to join it: one band made of pieces of two lines.
+        var boxes = TwoTightLines();
+        for (int i = 0; i < 6; i++) boxes.Add(new CharBox(boxes.Count, 60 + i * 20, 184.4f, 62 + i * 20, 186.7f));
+        boxes.Add(new CharBox(boxes.Count, 190, 187.5f, 192, 190.7f));
+
+        var lines = DetectText(boxes);
+
+        Assert.Equal(2, lines.Count);
+        Assert.Equal(186.7f, lines[0].Y + lines[0].Height / 2, 0.01f);
+        Assert.Equal(187.5f, lines[1].Y - lines[1].Height / 2, 0.01f);
+    }
+
+    [Fact]
+    public void LineOfAnotherColumn_BetweenTwoLines_IsNotDissolved()
+    {
+        // In a column of its own it is a line, though every glyph overlaps both others.
+        var boxes = TwoTightLines();
+        for (int i = 0; i < 6; i++) boxes.Add(new CharBox(boxes.Count, 300 + i * 5, 182.6f, 304 + i * 5, 189.6f));
+
+        Assert.Equal(3, DetectText(boxes, width: 320).Count);
+    }
 }
