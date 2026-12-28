@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.107.0 — accents stay with their letters (2026-12-28)
 
 - **Fix: hats, bars and other accents no longer become lines of their own (#262)** — an accent can stand
   clear of its line, and 0.106.0 left any band holding one alone. Such a mark now goes to the line of the
