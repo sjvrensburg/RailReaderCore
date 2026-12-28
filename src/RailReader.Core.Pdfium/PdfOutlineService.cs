@@ -31,7 +31,10 @@ public sealed class PdfOutlineService : IPdfOutlineService
                 // password). The write/open paths use LoadDocumentChecked to throw instead.
                 doc = FPDF_LoadMemDocument(pinned.AddrOfPinnedObject(), pdfBytes.Length, password);
                 if (doc == IntPtr.Zero)
+                {
+                    PdfLoadLog.DocumentFailed(pdfBytes);
                     return [];
+                }
 
                 return ExtractFromDocument(doc);
             }

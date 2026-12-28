@@ -28,7 +28,9 @@ public sealed partial class PdfTextService : IPdfMetadataService
                 try
                 {
                     doc = FPDF_LoadMemDocument(pinned.AddrOfPinnedObject(), pdfBytes.Length, password);
-                    return doc == IntPtr.Zero ? PdfMetadata.Empty : Read(doc);
+                    if (doc != IntPtr.Zero) return Read(doc);
+                    PdfLoadLog.DocumentFailed(pdfBytes);
+                    return PdfMetadata.Empty;
                 }
                 finally
                 {

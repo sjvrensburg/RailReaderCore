@@ -16,6 +16,17 @@
   - Update `RailReader.Core` and `RailReader.Core.Analysis` together: the new Core picks INT8 on these
     CPUs, and only the new Analysis runs it correctly.
   - `scripts/download-model.sh` fetches Heron INT8 by default on every CPU.
+- **Fix: saving could lose annotations made in other programs (#254)**
+  - A dot drawn with a pen tool (ink of one point) was deleted by any save that touched its page, and a
+    reply to it lost its link. The reader still doesn't show such ink, but the writer now leaves it alone.
+  - Editing ink of several strokes joined them into one line. Recolouring, moving or re-attributing it
+    now keeps the strokes. (The app still draws them joined, as `FreehandAnnotation` holds one run of
+    points, and ink restored by undo after a save is still written as one stroke.)
+  - Editing a highlight, underline, squiggle or strikeout that has no `/QuadPoints` deleted it. It is now
+    edited in place.
+- **PDFium load failures are logged (#252)** — the text, link, outline, ruling, image, metadata and
+  annotation readers returned an empty result, without a word, for a document or page PDFium could not
+  load. They now log a warning with the reason, once per document and kind of failure.
 - New `tools/int8-check`: boots the analyzers in QEMU on a CPU model without VNNI and checks what they
   find on a known page. CI runs it.
 

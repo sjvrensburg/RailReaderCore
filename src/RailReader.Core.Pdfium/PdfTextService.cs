@@ -146,7 +146,7 @@ public sealed partial class PdfTextService : IPdfTextService
     /// <paramref name="action"/> with the text page handle and CropBox transform,
     /// then tears everything down in a finally block.
     /// Returns <paramref name="defaultValue"/> if the document, page, or text page
-    /// fails to load, or if an exception is thrown.
+    /// fails to load (logged by <see cref="PdfLoadLog"/>), or if an exception is thrown.
     /// </summary>
     private T WithTextPage<T>(byte[] pdfBytes, int pageIndex, int viewRotation, string? password, T defaultValue,
         string operationName, Func<IntPtr, IntPtr, PageTransform, T> action)
@@ -172,17 +172,26 @@ public sealed partial class PdfTextService : IPdfTextService
                 // _docCache — do not close it here).
                 IntPtr doc = _docCache.GetOrLoad(pdfBytes, password);
                 if (doc == IntPtr.Zero)
+                {
+                    PdfLoadLog.DocumentFailed(pdfBytes);
                     return defaultValue;
+                }
 
                 page = FPDF_LoadPage(doc, pageIndex);
                 if (page == IntPtr.Zero)
+                {
+                    PdfLoadLog.PageFailed(pdfBytes, pageIndex);
                     return defaultValue;
+                }
 
                 var tx = GetPageTransform(page, viewRotation);
 
                 textPage = FPDFText_LoadPage(page);
                 if (textPage == IntPtr.Zero)
+                {
+                    PdfLoadLog.TextPageFailed(pdfBytes, pageIndex);
                     return defaultValue;
+                }
 
                 return action(page, textPage, tx);
             }

@@ -23,10 +23,18 @@ public sealed partial class PdfTextService : IPdfRasterImageService
             try
             {
                 IntPtr doc = _docCache.GetOrLoad(pdfBytes, password);
-                if (doc == IntPtr.Zero) return [];
+                if (doc == IntPtr.Zero)
+                {
+                    PdfLoadLog.DocumentFailed(pdfBytes);
+                    return [];
+                }
 
                 page = FPDF_LoadPage(doc, pageIndex);
-                if (page == IntPtr.Zero) return [];
+                if (page == IntPtr.Zero)
+                {
+                    PdfLoadLog.PageFailed(pdfBytes, pageIndex);
+                    return [];
+                }
 
                 var tx = GetPageTransform(page, viewRotation);
                 var images = new List<BBox>();
