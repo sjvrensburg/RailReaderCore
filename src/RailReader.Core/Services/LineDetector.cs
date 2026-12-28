@@ -202,7 +202,7 @@ public static class LineDetector
 
         if (charBoxes is { Count: > 0 })
         {
-            bool isMath = MathRoles.Contains(block.Role);
+            bool isMath = MathRoles.Contains(block.Role) || block.IsFormulaLine;
             float mult = isMath ? MathSplitMultiplier : DefaultSplitMultiplier;
             // Lift oversize spanning glyphs (drop caps) out of clustering for prose,
             // but not for math — there a tall bracket legitimately spans, and should
