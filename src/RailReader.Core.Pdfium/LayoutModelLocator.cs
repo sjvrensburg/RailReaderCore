@@ -29,7 +29,7 @@ public static class LayoutModelLocator
     /// The best model file on disk for running <paramref name="architecture"/> on this CPU: the
     /// first of <see cref="LayoutModelRegistry.CpuCandidates"/> that is installed, with its
     /// descriptor, or null if none is. Prefer this to probing for one descriptor's file: which
-    /// file is best depends on the CPU, and which is present depends on the installer.
+    /// one is present depends on the installer.
     /// </summary>
     public static (LayoutModelDescriptor Descriptor, string Path)? FindCpuModel(LayoutModelArchitecture architecture)
     {

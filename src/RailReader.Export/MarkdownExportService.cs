@@ -54,13 +54,12 @@ public sealed class MarkdownExportService : IMarkdownExportService
     /// The model file for <paramref name="architecture"/> on CPU: the first of
     /// <see cref="LayoutModelRegistry.CpuCandidates"/> on disk (V4's and Heron's FP32 GPU models run
     /// on CPU too, more slowly), or null. <paramref name="find"/> is
-    /// <see cref="LayoutModelLocator.FindModelPath(LayoutModelDescriptor)"/> outside tests, and
-    /// <paramref name="int8Safe"/> is null (this CPU).
+    /// <see cref="LayoutModelLocator.FindModelPath(LayoutModelDescriptor)"/> outside tests.
     /// </summary>
     internal static (LayoutModelDescriptor Descriptor, string Path)? FindCpuModel(
-        LayoutModelArchitecture architecture, Func<LayoutModelDescriptor, string?> find, bool? int8Safe = null)
+        LayoutModelArchitecture architecture, Func<LayoutModelDescriptor, string?> find)
     {
-        foreach (var desc in LayoutModelRegistry.CpuCandidates(architecture, int8Safe))
+        foreach (var desc in LayoutModelRegistry.CpuCandidates(architecture))
         {
             if (find(desc) is { } path)
                 return (desc, path);
@@ -73,11 +72,11 @@ public sealed class MarkdownExportService : IMarkdownExportService
     /// or null if there is none.
     /// </summary>
     internal static (LayoutModelDescriptor Descriptor, string Path)? SelectCpuModel(
-        LayoutModelArchitecture? requested, Func<LayoutModelDescriptor, string?> find, bool? int8Safe = null)
+        LayoutModelArchitecture? requested, Func<LayoutModelDescriptor, string?> find)
     {
         foreach (var architecture in CandidateOrder(requested))
         {
-            if (FindCpuModel(architecture, find, int8Safe) is { } found)
+            if (FindCpuModel(architecture, find) is { } found)
                 return found;
         }
         return null;
@@ -146,11 +145,6 @@ public sealed class MarkdownExportService : IMarkdownExportService
                     // request can end on the CPU even if a later model could have used the GPU.
                     _logger.Warn($"GPU acceleration was requested, but {cpu.Descriptor.DisplayName} could not run on the GPU "
                         + $"({GpuUnavailableReason(architecture, find)}); exporting on the CPU.");
-                }
-                if (LayoutModelRegistry.IsDegradedOnThisCpu(cpu.Descriptor))
-                {
-                    _logger.Warn($"{cpu.Descriptor.DisplayName} misses formulas, captions, algorithms and titles on this CPU "
-                        + $"(no VNNI instructions). Install {LayoutModelRegistry.Heron.FileName} for a full result.");
                 }
                 _logger.Info($"Export layout model: {cpu.Descriptor.DisplayName} (CPU) — {cpu.Path}");
                 return analyzer;

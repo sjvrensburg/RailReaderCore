@@ -11,12 +11,8 @@ namespace RailReader.Core.Tests;
 /// </summary>
 public class LayoutModelRegistryTests
 {
-    [Fact]
-    public void Resolve_HeronOnCpu_IsInt8OnlyWhereTheCpuHasVnni()
-        => Assert.Equal(LayoutModelRegistry.CpuSupportsInt8Safely ? "heron-int8" : "heron",
-            LayoutModelRegistry.Resolve(LayoutModelArchitecture.Heron, AcceleratorPreference.Cpu).Id);
-
     [Theory]
+    [InlineData(LayoutModelArchitecture.Heron, AcceleratorPreference.Cpu, "heron-int8")]
     [InlineData(LayoutModelArchitecture.Heron, AcceleratorPreference.Gpu, "heron")]
     [InlineData(LayoutModelArchitecture.PPDocLayoutV3, AcceleratorPreference.Cpu, "ppdoclayoutv3")]
     [InlineData(LayoutModelArchitecture.PPDocLayoutV3, AcceleratorPreference.Gpu, "ppdoclayoutv3")]
@@ -46,10 +42,9 @@ public class LayoutModelRegistryTests
         // underneath the caller -- both preferences route through Heron.
         Assert.Equal(LayoutModelArchitecture.Heron, LayoutModelRegistry.DefaultFor(AcceleratorPreference.Cpu).Architecture);
         Assert.Equal(LayoutModelArchitecture.Heron, LayoutModelRegistry.DefaultFor(AcceleratorPreference.Gpu).Architecture);
-        // INT8 only where the CPU has VNNI; elsewhere it mislabels formulas/captions as text (#243).
-        var cpuExpected = LayoutModelRegistry.CpuSupportsInt8Safely ? LayoutModelRegistry.HeronInt8 : LayoutModelRegistry.Heron;
-        Assert.Equal(cpuExpected.Id, LayoutModelRegistry.DefaultFor(AcceleratorPreference.Cpu).Id);
-        Assert.Equal(cpuExpected.Id, LayoutModelRegistry.Default.Id);
+        // INT8 on every CPU: without VNNI the analyzers ask ORT for exact arithmetic (#243).
+        Assert.Equal(LayoutModelRegistry.HeronInt8.Id, LayoutModelRegistry.DefaultFor(AcceleratorPreference.Cpu).Id);
+        Assert.Equal(LayoutModelRegistry.HeronInt8.Id, LayoutModelRegistry.Default.Id);
         Assert.Equal(LayoutModelRegistry.Heron.Id, LayoutModelRegistry.DefaultFor(AcceleratorPreference.Gpu).Id);
     }
 

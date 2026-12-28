@@ -191,16 +191,17 @@ public static class LayoutModelRegistry
         ApproxSizeMb: 136,
         Sha256: "16474a93e29625c039920b2b07dee8ec5c1690fbde42b491582a45c664e2705b");
 
-    /// <summary>The recommended model for new consumers: backbone-INT8 Heron, or FP32 Heron on a
-    /// CPU that is not <see cref="CpuSupportsInt8Safely"/>.</summary>
+    /// <summary>The recommended model for new consumers: backbone-INT8 Heron.</summary>
     public static LayoutModelDescriptor Default => Resolve(LayoutModelArchitecture.Heron, AcceleratorPreference.Cpu);
 
     /// <summary>
     /// Whether this CPU has the VNNI 8-bit dot-product instructions. Without them
-    /// (Intel before Ice Lake, AMD before Zen 4) ONNX Runtime's INT8 convolutions can
-    /// saturate in 16-bit accumulation, and <see cref="HeronInt8"/> then finds no
-    /// formulas, captions, algorithms or titles (issue #243). Non-x86 CPUs (ARM) use
-    /// different kernels and are not affected.
+    /// (Intel before Ice Lake, AMD before Zen 4) ONNX Runtime's INT8 convolutions
+    /// saturate in 16-bit accumulation unless its <c>session.x64quantprecision</c> option
+    /// is on, and <see cref="HeronInt8"/> then finds no formulas, algorithms or titles
+    /// (issue #243). The analyzers in <c>RailReader.Core.Analysis</c> turn the option on
+    /// where this is false; a host that builds its own session for an INT8 model must do
+    /// the same. Non-x86 CPUs (ARM) use different kernels and are not affected.
     /// </summary>
     public static bool CpuSupportsInt8Safely { get; } = DetectInt8Safe();
 
@@ -224,17 +225,15 @@ public static class LayoutModelRegistry
     /// <summary>
     /// Every model file of <paramref name="architecture"/> worth loading on the CPU, best first.
     /// The first is what <see cref="Resolve"/> returns; the rest are stand-ins for when it is not
-    /// on disk. On a CPU that is not <see cref="CpuSupportsInt8Safely"/>, Heron's INT8 file comes
-    /// after the FP32 one but is still listed: it finds no formulas, captions, algorithms or
-    /// titles there, yet that beats running with no layout model at all, which is what an install
-    /// that carries only the INT8 file would otherwise get.
+    /// on disk. The order is the same on every CPU: without VNNI the analyzers run INT8 models at
+    /// full precision (see <see cref="CpuSupportsInt8Safely"/>), at about FP32's speed.
     /// </summary>
     /// <param name="architecture">The model architecture.</param>
-    /// <param name="int8Safe">Overrides <see cref="CpuSupportsInt8Safely"/> (null: this CPU).</param>
+    /// <param name="int8Safe">Ignored; kept for compatibility with 0.103.0, where it changed Heron's order.</param>
     public static IReadOnlyList<LayoutModelDescriptor> CpuCandidates(
         LayoutModelArchitecture architecture, bool? int8Safe = null) => architecture switch
         {
-            LayoutModelArchitecture.Heron => int8Safe ?? CpuSupportsInt8Safely ? [HeronInt8, Heron] : [Heron, HeronInt8],
+            LayoutModelArchitecture.Heron => [HeronInt8, Heron],
             LayoutModelArchitecture.PPDocLayoutV4 => [PPDocLayoutV4Int8, PPDocLayoutV4],
             LayoutModelArchitecture.PPDocLayoutV3 => [PPDocLayoutV3],
             LayoutModelArchitecture.PPDocLayoutS => [PPDocLayoutS],
@@ -243,12 +242,11 @@ public static class LayoutModelRegistry
         };
 
     /// <summary>
-    /// True when <paramref name="descriptor"/> is known to lose whole block classes on a CPU
-    /// without VNNI (Heron INT8, issue #243) and this is such a CPU, so a host that loads it as a
-    /// stand-in can say so.
+    /// Always false. In 0.103.0 it was true for Heron INT8 on a CPU without VNNI, which the
+    /// analyzers now run correctly (issue #243).
     /// </summary>
-    public static bool IsDegradedOnThisCpu(LayoutModelDescriptor descriptor) =>
-        !CpuSupportsInt8Safely && descriptor == HeronInt8;
+    [System.Obsolete("Always false: the analyzers now run INT8 models correctly without VNNI.")]
+    public static bool IsDegradedOnThisCpu(LayoutModelDescriptor descriptor) => false;
 
     /// <summary>All known models, default first.</summary>
     public static IReadOnlyList<LayoutModelDescriptor> All { get; } =

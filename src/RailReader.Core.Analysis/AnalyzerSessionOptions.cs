@@ -1,4 +1,5 @@
 using Microsoft.ML.OnnxRuntime;
+using RailReader.Core.Services;
 
 namespace RailReader.Core.Analysis;
 
@@ -31,6 +32,15 @@ namespace RailReader.Core.Analysis;
 internal static class AnalyzerSessionOptions
 {
     /// <summary>
+    /// ONNX Runtime's switch (<c>kOrtSessionOptionsAvx2PrecisionMode</c>) for exact INT8 arithmetic
+    /// on x86-64 without VNNI. There, a U8×S8 product pair is summed in 16 bits and saturates: Heron
+    /// INT8 found no formulas, algorithms or titles, and PP-DocLayoutV4 INT8 lost some blocks (#243).
+    /// With the switch on, ORT turns the S8 weights into U8 (the same values, shifted) as it loads
+    /// the model, and uses kernels that sum in 32 bits.
+    /// </summary>
+    internal const string X64QuantPrecisionKey = "session.x64quantprecision";
+
+    /// <summary>
     /// Intra-op thread cap. Uses up to 4 cores — enough to keep per-page
     /// latency reasonable without pinning the whole machine. Clamped to the
     /// available processor count on smaller boxes.
@@ -56,6 +66,11 @@ internal static class AnalyzerSessionOptions
         // Drop the retained arena: the analyzers infer intermittently, so the
         // small per-inference alloc cost is worth a non-sticky native RSS.
         opts.EnableCpuMemArena = false;
+
+        // Only without VNNI: ORT does not check the CPU itself, and with VNNI the U8 weights are no
+        // more accurate but ~1.5x slower. FP32 models have nothing to convert.
+        if (!LayoutModelRegistry.CpuSupportsInt8Safely)
+            opts.AddSessionConfigEntry(X64QuantPrecisionKey, "1");
 
         // Hook runs last so consumers can override any default above.
         configure?.Invoke(opts);

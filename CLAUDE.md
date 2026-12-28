@@ -30,7 +30,7 @@ dotnet test tests/RailReader.Core.Tests --filter "FullyQualifiedName~TestMethodN
 for i in {1..10}; do dotnet test tests/RailReader.Core.Tests -c Release --filter "FullyQualifiedName~TestName" || break; done
 
 # Download a layout-detection ONNX model (only needed for RailReader.Core.Analysis consumers)
-./scripts/download-model.sh           # default: Docling Heron, backbone INT8 (~69 MB); FP32 on an x86-64 CPU without VNNI
+./scripts/download-model.sh           # default: Docling Heron, backbone INT8 (~69 MB)
 ./scripts/download-model.sh ppdoc     # PP-DocLayoutV3 (~125 MB)
 ./scripts/download-model.sh pps       # PP-DocLayout-S (~4.7 MB, lightweight, mobile target)
 ./scripts/download-model.sh heron     # Docling Heron FP32 (~164 MB)
@@ -396,7 +396,7 @@ Tests in `tests/RailReader.Core.Tests/` are xUnit. `TestFixtures.cs` generates s
 
 **PDFium version**: `Renderer.Skia` pins `bblanchon.PDFium.*` directly, ahead of what PDFtoImage 5.2 asks for (later PDFtoImage needs SkiaSharp 4). A bump can change text extraction, and with it line detection and search: compare extracted text and rendering old against new on a set of real papers, and run the whole suite.
 
-**Heron INT8 without VNNI (#243)**: on x86-64 CPUs without VNNI it finds no formulas, captions, algorithms or titles. `LayoutModelRegistry.CpuCandidates` orders the files per CPU and `LayoutModelLocator.FindCpuModel` returns the best installed one. INT8 stays a last resort there: never make a lookup return nothing when some Heron file is on disk (0.102.0 did). To reproduce such a CPU on Linux, set `DOTNET_EnableAVX512=0 DOTNET_EnableAVXVNNI=0` (changes what .NET reports, not what ONNX Runtime uses).
+**INT8 without VNNI (#243)**: on x86-64 CPUs without VNNI, ONNX Runtime's U8×S8 convolutions saturate in 16 bits: Heron INT8 found no formulas, algorithms or titles, and V4 INT8 lost some blocks. `AnalyzerSessionOptions` sets `session.x64quantprecision` there (exact, about FP32's speed) and must not set it on VNNI CPUs (~1.5× slower, no gain). S8S8 quantization saturates just the same; only U8 or 7-bit weights avoid it. After changing the ORT version, the session options or an INT8 file, run `tools/int8-check/run-without-vnni.sh <modelDir>` (also a CI job): it boots the analyzers in QEMU on a CPU model without VNNI. `DOTNET_EnableAVX512=0 DOTNET_EnableAVXVNNI=0` is no substitute: it changes what .NET reports, not what ONNX Runtime uses.
 
 **Performance profiling on Linux**: `perf` and `dotnet-trace`/`dotnet-counters` are unreliable in this sandbox. Fall back to:
   - `/usr/bin/time -v dotnet <command>` for wall-clock and peak RSS

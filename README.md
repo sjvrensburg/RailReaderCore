@@ -61,7 +61,7 @@ OCR supplied one.
 | `LayoutAnalyzer` | PP-DocLayoutV3 (RT-DETR) | 800×800 letterbox | model-provided | 25 classes; also fits rotated outlines (~125 MB) |
 | `PPDocLayoutV4LayoutAnalyzer` | PP-DocLayoutV4 | 800×800 stretch | model-provided | V3's 25 classes plus quadrilateral outlines and page geometry; INT8 for CPU (~64 MB), FP32 for GPU (~136 MB); first choice for Markdown export |
 | `PPDocLayoutSLayoutAnalyzer` | PP-DocLayout-S (PicoDet/GFL) | 1920 longest-edge raster → 480×480 internal | XYCut++ | 23 classes; lightweight (~4.7 MB) — intended detector for future web (WASM/ORT-Web) and mobile builds |
-| `HeronLayoutAnalyzer` | Docling Heron (RT-DETRv2) | 640×640 resize | XYCut++ | 17 classes; broader category space (code, forms, key-value regions); the default, as INT8 (~69 MB), or FP32 (~164 MB) on x86-64 CPUs without VNNI |
+| `HeronLayoutAnalyzer` | Docling Heron (RT-DETRv2) | 640×640 resize | XYCut++ | 17 classes; broader category space (code, forms, key-value regions); the default, as INT8 (~69 MB); FP32 is ~164 MB |
 
 Additional analyzers slot in as further `Core.Analysis` types or as separate sibling packages — the existing four are the template.
 
@@ -150,7 +150,7 @@ Always use `-c Release` — debug builds are significantly slower on the inferen
 `Core.Analysis` consumers need at least one ONNX layout-detection model on disk:
 
 ```bash
-./scripts/download-model.sh           # default — Docling Heron INT8 (~69 MB), or FP32 without VNNI
+./scripts/download-model.sh           # default — Docling Heron INT8 (~69 MB)
 ./scripts/download-model.sh v4-int8   # PP-DocLayoutV4 INT8 (~64 MB, Apache-2.0)
 ./scripts/download-model.sh ppdoc     # PP-DocLayoutV3 (~125 MB, Apache-2.0)
 ./scripts/download-model.sh pps       # PP-DocLayout-S (~4.7 MB, Apache-2.0; lightweight)
@@ -161,7 +161,7 @@ Always use `-c Release` — debug builds are significantly slower on the inferen
 PP-DocLayout-S is sourced from [`stefanj0/PP-DocLayout-S-ONNX`](https://huggingface.co/stefanj0/PP-DocLayout-S-ONNX) — a `paddle2onnx` export of the upstream [`PaddlePaddle/PP-DocLayout-S`](https://huggingface.co/PaddlePaddle/PP-DocLayout-S) checkpoint (no official ONNX exists upstream). Override the source by setting `PP_S_ONNX_URL` before running the script.
 
 Files land in `./models/`, each verified by SHA-256. To pick a file at run time, use
-`LayoutModelLocator.FindCpuModel(architecture)`: it returns the best installed file for the CPU it runs on. The model search order on disk is defined by `Core.Pdfium`'s `LayoutModelLocator` (it walks several well-known locations relative to `AppContext.BaseDirectory` and `AppConfig.ConfigDir`).
+`LayoutModelLocator.FindCpuModel(architecture)`: it returns the best installed file. The model search order on disk is defined by `Core.Pdfium`'s `LayoutModelLocator` (it walks several well-known locations relative to `AppContext.BaseDirectory` and `AppConfig.ConfigDir`).
 
 ## License
 
