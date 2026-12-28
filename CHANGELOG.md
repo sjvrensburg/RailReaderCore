@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.107.1 — a subscript's comma stays on its line (2026-12-28)
+
+- **Fix: the comma of a subscript could join the line below (#264; since 0.107.0)** — when a tall letter
+  stood under it, as in "θ̂₁,ₙ", the comma went to that letter's line, which then overlapped its own. A low
+  mark now stays with a glyph it stands beside. Accents keep going to the letter below them.
+
 ## 0.107.0 — accents stay with their letters (2026-12-28)
 
 - **Fix: hats, bars and other accents no longer become lines of their own (#262)** — an accent can stand
