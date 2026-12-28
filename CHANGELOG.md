@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.105.0 — Lines, highlights and exported text right again with PDFium 162 (2026-12-28)
 
 - **Fix: three things PDFium 162 changed by giving spaces boxes with no height (#259; since 0.103.0)**
   - Subscripts, or just the comma in one, could split off their line of prose as a line of their own. A
@@ -4436,7 +4436,7 @@ the first working RailReaderLite prototype.
   reuses the cached document without blowing up; `Dispose()` is
   idempotent. Total suite 375 → **378 / 378** pass.
 
-## Unreleased
+## 0.105.0 — Lines, highlights and exported text right again with PDFium 162 (2026-12-28)
 
 Scaffolding for [#14](https://github.com/sjvrensburg/RailReaderCore/issues/14) — a pure-managed text-only layout analyzer for Lite/web/mobile, modelled on
 huridocs's fast pipeline (`pdftohtml` → tabular features → two LightGBM
