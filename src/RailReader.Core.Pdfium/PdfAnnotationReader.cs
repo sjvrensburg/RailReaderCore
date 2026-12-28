@@ -39,13 +39,21 @@ public sealed class PdfAnnotationReader
             {
                 pinned = GCHandle.Alloc(pdfBytes, GCHandleType.Pinned);
                 doc = FPDF_LoadMemDocument(pinned.AddrOfPinnedObject(), pdfBytes.Length, password);
-                if (doc == IntPtr.Zero) return file;
+                if (doc == IntPtr.Zero)
+                {
+                    PdfLoadLog.DocumentFailed(pdfBytes);
+                    return file;
+                }
 
                 int pageCount = FPDF_GetPageCount(doc);
                 for (int pageIndex = 0; pageIndex < pageCount; pageIndex++)
                 {
                     IntPtr page = FPDF_LoadPage(doc, pageIndex);
-                    if (page == IntPtr.Zero) continue;
+                    if (page == IntPtr.Zero)
+                    {
+                        PdfLoadLog.PageFailed(pdfBytes, pageIndex);
+                        continue;
+                    }
                     try
                     {
                         var pageAnnots = ReadPage(page);
@@ -108,6 +116,24 @@ public sealed class PdfAnnotationReader
         if (mapped is null) return null;
         ApplyCommonMetadata(annot, mapped);
         return mapped;
+    }
+
+    /// <summary>
+    /// False for an annotation of a subtype the reader maps but which it leaves out all the same: ink of
+    /// fewer than two points (a dot), which <see cref="FreehandAnnotation"/> can't hold. The writer must not
+    /// take its absence from the model for a deletion (#254).
+    /// </summary>
+    internal static bool IsSurfaced(IntPtr annot)
+        => FPDFAnnot_GetSubtype(annot) != FPDF_ANNOT_INK || ReadInkStrokeLengths(annot).Sum() >= 2;
+
+    /// <summary>The number of points in each non-empty stroke, in the order <see cref="ReadInk"/> joins them.</summary>
+    internal static List<int> ReadInkStrokeLengths(IntPtr annot)
+    {
+        var lengths = new List<int>();
+        int pathCount = FPDFAnnot_GetInkListCount(annot);
+        for (uint p = 0; p < pathCount; p++)
+            if (FPDFAnnot_GetInkListPath(annot, p, null, 0) is > 0 and var n) lengths.Add((int)n);
+        return lengths;
     }
 
     private static Annotation? Map(IntPtr annot, int subtype, in PageTransform tx)

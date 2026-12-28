@@ -56,10 +56,18 @@ public sealed partial class PdfTextService : IPdfRulingService
             try
             {
                 IntPtr doc = _docCache.GetOrLoad(pdfBytes, password);
-                if (doc == IntPtr.Zero) return PageRulings.Empty;
+                if (doc == IntPtr.Zero)
+                {
+                    PdfLoadLog.DocumentFailed(pdfBytes);
+                    return PageRulings.Empty;
+                }
 
                 page = FPDF_LoadPage(doc, pageIndex);
-                if (page == IntPtr.Zero) return PageRulings.Empty;
+                if (page == IntPtr.Zero)
+                {
+                    PdfLoadLog.PageFailed(pdfBytes, pageIndex);
+                    return PageRulings.Empty;
+                }
 
                 var tx = GetPageTransform(page, viewRotation);
                 var vertical = new List<RulingSegment>();

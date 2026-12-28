@@ -37,10 +37,18 @@ public sealed class PdfLinkService : IPdfLinkService
                 // The document handle is cached across per-page calls (owned by
                 // _docCache — do not close it here).
                 IntPtr doc = _docCache.GetOrLoad(pdfBytes, password);
-                if (doc == IntPtr.Zero) return s_empty;
+                if (doc == IntPtr.Zero)
+                {
+                    PdfLoadLog.DocumentFailed(pdfBytes);
+                    return s_empty;
+                }
 
                 page = FPDF_LoadPage(doc, pageIndex);
-                if (page == IntPtr.Zero) return s_empty;
+                if (page == IntPtr.Zero)
+                {
+                    PdfLoadLog.PageFailed(pdfBytes, pageIndex);
+                    return s_empty;
+                }
 
                 var tx = GetPageTransform(page, viewRotation);
                 var links = new List<PdfLink>();
@@ -84,7 +92,11 @@ public sealed class PdfLinkService : IPdfLinkService
             try
             {
                 IntPtr doc = _docCache.GetOrLoad(pdfBytes, password);
-                if (doc == IntPtr.Zero) return [];
+                if (doc == IntPtr.Zero)
+                {
+                    PdfLoadLog.DocumentFailed(pdfBytes);
+                    return [];
+                }
 
                 uint count = FPDF_CountNamedDests(doc);
                 var result = new List<NamedDestination>((int)Math.Min(count, 4096));
