@@ -284,6 +284,11 @@ public static class LineDetector
     /// <summary>How far an accent may stand from its letter, as a share of the text height.</summary>
     private const float MaxAccentGap = 0.5f;
 
+    /// <summary>Share of a low mark's height that a glyph beside it must cover for the mark to stand in that
+    /// glyph's line. In real papers a subscript's comma has 39% or more; a hat over a letter that grazes the
+    /// subscripts of the line above, at most 14% (#264).</summary>
+    private const float MarkBesideMinOverlap = 0.25f;
+
     /// <summary>A band lower than this share of the text height holds no visible glyph.</summary>
     private const float BlankBandFraction = 0.01f;
 
@@ -1067,12 +1072,16 @@ public static class LineDetector
 
             if (isMark)
             {
+                // The comma of a subscript stands beside its neighbours, whatever is below it (#264).
+                bool inAbove = hasAbove && StandsIn(g, k - 1), inBelow = hasBelow && StandsIn(g, k + 1);
+                if (inAbove != inBelow) return inAbove ? k - 1 : k + 1;
+
                 float toAbove = hasAbove ? LetterGap(g, k - 1) : float.PositiveInfinity;
                 float toBelow = hasBelow ? LetterGap(g, k + 1) : float.PositiveInfinity;
                 if (Math.Min(toAbove, toBelow) <= refHeight * MaxAccentGap) return toAbove <= toBelow ? k - 1 : k + 1;
             }
 
-            // No letter right above or below, as for the comma of a subscript: go by the lines.
+            // No letter right above or below: go by the lines.
             float above = hasAbove ? OverlapY(clusters[k - 1].Band, g) : float.NegativeInfinity;
             float below = hasBelow ? OverlapY(clusters[k + 1].Band, g) : float.NegativeInfinity;
             int host = above >= below ? k - 1 : k + 1;
@@ -1088,6 +1097,17 @@ public static class LineDetector
                 if (chars[i].Left < g.Right && chars[i].Right > g.Left)
                     gap = Math.Min(gap, Math.Max(chars[i].DeskTop - g.DeskBottom, g.DeskTop - chars[i].DeskBottom));
             return gap;
+        }
+
+        // Whether a mark is level with a glyph beside it. Measured against that glyph and not the line's
+        // band, which a descender or subscript elsewhere can stretch over an accent of the next line.
+        bool StandsIn(in GlyphBox g, int cluster)
+        {
+            for (int i = clusters[cluster].Start; i < clusters[cluster].End; i++)
+                if (chars[i].Left - g.Right <= refHeight && g.Left - chars[i].Right <= refHeight
+                    && Math.Min(chars[i].DeskBottom, g.DeskBottom) - Math.Max(chars[i].DeskTop, g.DeskTop)
+                        >= g.Height * MarkBesideMinOverlap) return true;
+            return false;
         }
 
         bool IsBeside(in GlyphBox g, int cluster)

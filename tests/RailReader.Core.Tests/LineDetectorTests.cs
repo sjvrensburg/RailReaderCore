@@ -776,6 +776,34 @@ public class LineDetectorTests
         Assert.Equal(186.3f, lines[1].Y - lines[1].Height / 2, 0.01f);
     }
 
+    /// <summary>
+    /// #264: a mark in a band of its own between two lines, with a letter close below it. Positions are from
+    /// two papers: the comma of a subscript, beside its n, and a hat that grazes a subscript of the line above.
+    /// </summary>
+    [Theory]
+    [InlineData(661.70f, 4f, 664.95f, 667.79f, 667.10f, 668.63f, 670.26f, 672.20f, true)]
+    [InlineData(585.60f, 5f, 588.62f, 594.34f, 594.06f, 596.05f, 597.29f, 599.10f, false)]
+    public void MarkBetweenLines_GoesToTheLineItStandsIn(float line1, float xHeight, float subTop, float subBottom,
+        float markTop, float markBottom, float letterTop, float line2, bool above)
+    {
+        var boxes = new List<CharBox>();
+        void Put(float x, float top, float width, float bottom) => boxes.Add(new CharBox(boxes.Count, x, top, x + width, bottom));
+        for (int i = 0; i < 40; i++)
+        {
+            if (i != 20) Put(40 + i * 5, line1, 4, line1 + xHeight);   // nothing straight above the mark
+            Put(40 + i * 5, i == 20 ? letterTop : line2, 4, line2 + xHeight);
+        }
+        Put(141, markTop, 2, markBottom);
+        Put(144, subTop, 3, subBottom);
+
+        var lines = LineDetector.DetectLines(
+            new LayoutBlock { Role = BlockRole.Text, BBox = new BBox(35, line1 - 5, 220, 25) }, boxes, [], 0, 0, 1, 1);
+
+        Assert.Equal(2, lines.Count);
+        Assert.Equal(above ? markBottom : subBottom, lines[0].Y + lines[0].Height / 2, 0.01f);
+        Assert.Equal(above ? letterTop : markTop, lines[1].Y - lines[1].Height / 2, 0.01f);
+    }
+
     [Fact]
     public void Hat_AboveTheFirstLine_IsNotALine()
     {
