@@ -51,17 +51,16 @@ public sealed class MarkdownExportService : IMarkdownExportService
         => requested is { } r && Enum.IsDefined(r) ? AutomaticOrder.Where(a => a != r).Prepend(r) : AutomaticOrder;
 
     /// <summary>
-    /// The model file for <paramref name="architecture"/> on CPU: its CPU descriptor's file, else its
-    /// GPU descriptor's (V4's and Heron's FP32 GPU models run on CPU too, more slowly). Null if
-    /// neither is on disk. <paramref name="find"/> is <see cref="LayoutModelLocator.FindModelPath(LayoutModelDescriptor)"/>
-    /// outside tests.
+    /// The model file for <paramref name="architecture"/> on CPU: the first of
+    /// <see cref="LayoutModelRegistry.CpuCandidates"/> on disk (V4's and Heron's FP32 GPU models run
+    /// on CPU too, more slowly), or null. <paramref name="find"/> is
+    /// <see cref="LayoutModelLocator.FindModelPath(LayoutModelDescriptor)"/> outside tests, and
+    /// <paramref name="int8Safe"/> is null (this CPU).
     /// </summary>
     internal static (LayoutModelDescriptor Descriptor, string Path)? FindCpuModel(
-        LayoutModelArchitecture architecture, Func<LayoutModelDescriptor, string?> find)
+        LayoutModelArchitecture architecture, Func<LayoutModelDescriptor, string?> find, bool? int8Safe = null)
     {
-        var cpu = LayoutModelRegistry.Resolve(architecture, AcceleratorPreference.Cpu);
-        var gpu = LayoutModelRegistry.Resolve(architecture, AcceleratorPreference.Gpu);
-        foreach (var desc in cpu == gpu ? [cpu] : new[] { cpu, gpu })
+        foreach (var desc in LayoutModelRegistry.CpuCandidates(architecture, int8Safe))
         {
             if (find(desc) is { } path)
                 return (desc, path);
@@ -74,11 +73,11 @@ public sealed class MarkdownExportService : IMarkdownExportService
     /// or null if there is none.
     /// </summary>
     internal static (LayoutModelDescriptor Descriptor, string Path)? SelectCpuModel(
-        LayoutModelArchitecture? requested, Func<LayoutModelDescriptor, string?> find)
+        LayoutModelArchitecture? requested, Func<LayoutModelDescriptor, string?> find, bool? int8Safe = null)
     {
         foreach (var architecture in CandidateOrder(requested))
         {
-            if (FindCpuModel(architecture, find) is { } found)
+            if (FindCpuModel(architecture, find, int8Safe) is { } found)
                 return found;
         }
         return null;
@@ -147,6 +146,11 @@ public sealed class MarkdownExportService : IMarkdownExportService
                     // request can end on the CPU even if a later model could have used the GPU.
                     _logger.Warn($"GPU acceleration was requested, but {cpu.Descriptor.DisplayName} could not run on the GPU "
                         + $"({GpuUnavailableReason(architecture, find)}); exporting on the CPU.");
+                }
+                if (LayoutModelRegistry.IsDegradedOnThisCpu(cpu.Descriptor))
+                {
+                    _logger.Warn($"{cpu.Descriptor.DisplayName} misses formulas, captions, algorithms and titles on this CPU "
+                        + $"(no VNNI instructions). Install {LayoutModelRegistry.Heron.FileName} for a full result.");
                 }
                 _logger.Info($"Export layout model: {cpu.Descriptor.DisplayName} (CPU) — {cpu.Path}");
                 return analyzer;
@@ -360,7 +364,8 @@ public sealed class MarkdownExportService : IMarkdownExportService
     /// character goes to the first block (in reading order) whose box holds it; see
     /// <see cref="PageText.ExtractBlockTexts"/>. Only blocks whose text the page builder emits
     /// claim characters: a figure or running header read first must not swallow the text of a
-    /// caption or paragraph it overlaps.
+    /// caption or paragraph it overlaps. A paragraph the model cut in two inside a word is put back
+    /// together (<see cref="JoinSplitWords"/>).
     /// </summary>
     internal static Dictionary<int, string> BlockTexts(PageText pageText, IReadOnlyList<LayoutBlock> blocks)
     {
@@ -371,7 +376,45 @@ public sealed class MarkdownExportService : IMarkdownExportService
             if (!string.IsNullOrEmpty(texts[i]))
                 byIndex[i] = texts[i];
         }
+        JoinSplitWords(pageText.Text, blocks, byIndex);
         return byIndex;
+    }
+
+    /// <summary>
+    /// A text block that ends in a line-break hyphen (<see cref="HyphenJoin.Marker"/>) stops in the
+    /// middle of a word, so the paragraph goes on in another block: a model split it at the line
+    /// end, or it runs on into the next column. Moves the continuation into the first block, where
+    /// the marker can then be resolved (#248). Joined only when the next block that emits text is
+    /// also a text block and the page's own text runs from the one straight into the other.
+    /// </summary>
+    private static void JoinSplitWords(string page, IReadOnlyList<LayoutBlock> blocks, Dictionary<int, string> texts)
+    {
+        // Backwards, so a paragraph cut more than once collapses into its first block.
+        int next = -1;
+        for (int i = blocks.Count - 1; i >= 0; i--)
+        {
+            if (!PageMarkdownBuilder.EmitsText(blocks[i].Role)) continue;
+            if (!texts.TryGetValue(i, out var text)) continue;
+            if (next >= 0 && text[^1] == HyphenJoin.Marker
+                && blocks[i].Role == BlockRole.Text && blocks[next].Role == BlockRole.Text
+                && RunsOn(page, text, texts[next]))
+            {
+                texts[i] = text + texts[next];
+                texts.Remove(next);
+            }
+            next = i;
+        }
+    }
+
+    /// <summary>Whether <paramref name="page"/> holds the last word of <paramref name="head"/>
+    /// followed directly by the first word of <paramref name="tail"/>.</summary>
+    private static bool RunsOn(string page, string head, string tail)
+    {
+        int start = head.Length;
+        while (start > 0 && !char.IsWhiteSpace(head[start - 1])) start--;
+        int end = 0;
+        while (end < tail.Length && !char.IsWhiteSpace(tail[end])) end++;
+        return page.Contains(string.Concat(head.AsSpan(start), tail.AsSpan(0, end)), StringComparison.Ordinal);
     }
 
     private string ExportPagePlainText(

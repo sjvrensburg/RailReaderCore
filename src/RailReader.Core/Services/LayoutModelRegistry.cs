@@ -39,7 +39,8 @@ public static class LayoutModelRegistry
         DownloadUrl: "https://huggingface.co/docling-project/docling-layout-heron-onnx/resolve/main/model.onnx",
         RasterInputSize: 640,
         ProvidesReadingOrder: false,
-        ApproxSizeMb: 164);
+        ApproxSizeMb: 164,
+        Sha256: "59c81a3a2923042d85034ffc487f8f47e4854117e879aef89b2b9f728fb4922a");
 
     /// <summary>
     /// Docling Heron FP16 (RT-DETRv2, 17-class) — re-exported from the PyTorch/HF
@@ -190,7 +191,8 @@ public static class LayoutModelRegistry
         ApproxSizeMb: 136,
         Sha256: "16474a93e29625c039920b2b07dee8ec5c1690fbde42b491582a45c664e2705b");
 
-    /// <summary>The recommended model for new consumers (backbone-INT8 Heron).</summary>
+    /// <summary>The recommended model for new consumers: backbone-INT8 Heron, or FP32 Heron on a
+    /// CPU that is not <see cref="CpuSupportsInt8Safely"/>.</summary>
     public static LayoutModelDescriptor Default => Resolve(LayoutModelArchitecture.Heron, AcceleratorPreference.Cpu);
 
     /// <summary>
@@ -206,27 +208,47 @@ public static class LayoutModelRegistry
         !System.Runtime.Intrinsics.X86.X86Base.IsSupported
         || System.Runtime.Intrinsics.X86.AvxVnni.IsSupported
         || System.Runtime.Intrinsics.X86.Avx10v1.IsSupported
-        || LinuxCpuInfoHasAvx512Vnni();
+        || HasAvx512Vnni();
 
     // .NET exposes no Avx512Vnni class (AVX-VNNI and AVX10 only), so the 512-bit variant
-    // (Cascade Lake, Ice Lake and Sapphire Rapids servers, Zen 4) is read from the kernel's
-    // flags. Elsewhere such a CPU is routed to FP32: slower, never wrong.
-    private static bool LinuxCpuInfoHasAvx512Vnni()
+    // (Cascade Lake, Ice Lake and Sapphire Rapids servers, Zen 4) is read from CPUID leaf 7,
+    // subleaf 0, ECX bit 11. Avx512F.IsSupported adds the check CPUID cannot make: that the
+    // operating system saves the 512-bit registers.
+    private static bool HasAvx512Vnni()
     {
-        try
-        {
-            if (!System.OperatingSystem.IsLinux()) return false;
-            foreach (var line in System.IO.File.ReadLines("/proc/cpuinfo"))
-            {
-                if (!line.StartsWith("flags", System.StringComparison.Ordinal)) continue;
-                foreach (var f in line.Split(' ', '\t'))
-                    if (f is "avx512_vnni" or "avx_vnni") return true;
-                return false; // the first processor's flags stand for all
-            }
-        }
-        catch (System.Exception) { }
-        return false;
+        if (!System.Runtime.Intrinsics.X86.Avx512F.IsSupported) return false;
+        if (System.Runtime.Intrinsics.X86.X86Base.CpuId(0, 0).Eax < 7) return false;
+        return (System.Runtime.Intrinsics.X86.X86Base.CpuId(7, 0).Ecx & (1 << 11)) != 0;
     }
+
+    /// <summary>
+    /// Every model file of <paramref name="architecture"/> worth loading on the CPU, best first.
+    /// The first is what <see cref="Resolve"/> returns; the rest are stand-ins for when it is not
+    /// on disk. On a CPU that is not <see cref="CpuSupportsInt8Safely"/>, Heron's INT8 file comes
+    /// after the FP32 one but is still listed: it finds no formulas, captions, algorithms or
+    /// titles there, yet that beats running with no layout model at all, which is what an install
+    /// that carries only the INT8 file would otherwise get.
+    /// </summary>
+    /// <param name="architecture">The model architecture.</param>
+    /// <param name="int8Safe">Overrides <see cref="CpuSupportsInt8Safely"/> (null: this CPU).</param>
+    public static IReadOnlyList<LayoutModelDescriptor> CpuCandidates(
+        LayoutModelArchitecture architecture, bool? int8Safe = null) => architecture switch
+        {
+            LayoutModelArchitecture.Heron => int8Safe ?? CpuSupportsInt8Safely ? [HeronInt8, Heron] : [Heron, HeronInt8],
+            LayoutModelArchitecture.PPDocLayoutV4 => [PPDocLayoutV4Int8, PPDocLayoutV4],
+            LayoutModelArchitecture.PPDocLayoutV3 => [PPDocLayoutV3],
+            LayoutModelArchitecture.PPDocLayoutS => [PPDocLayoutS],
+            _ => throw new System.ArgumentOutOfRangeException(
+                nameof(architecture), architecture, "Unknown layout-model architecture"),
+        };
+
+    /// <summary>
+    /// True when <paramref name="descriptor"/> is known to lose whole block classes on a CPU
+    /// without VNNI (Heron INT8, issue #243) and this is such a CPU, so a host that loads it as a
+    /// stand-in can say so.
+    /// </summary>
+    public static bool IsDegradedOnThisCpu(LayoutModelDescriptor descriptor) =>
+        !CpuSupportsInt8Safely && descriptor == HeronInt8;
 
     /// <summary>All known models, default first.</summary>
     public static IReadOnlyList<LayoutModelDescriptor> All { get; } =
@@ -276,7 +298,7 @@ public static class LayoutModelRegistry
         (architecture, accelerator) switch
         {
             (LayoutModelArchitecture.Heron, AcceleratorPreference.Gpu) => Heron,
-            (LayoutModelArchitecture.Heron, _) => CpuSupportsInt8Safely ? HeronInt8 : Heron,
+            (LayoutModelArchitecture.Heron, _) => CpuCandidates(LayoutModelArchitecture.Heron)[0],
             (LayoutModelArchitecture.PPDocLayoutV3, _) => PPDocLayoutV3,
             (LayoutModelArchitecture.PPDocLayoutS, _) => PPDocLayoutS,
             (LayoutModelArchitecture.PPDocLayoutV4, AcceleratorPreference.Gpu) => PPDocLayoutV4,
@@ -288,7 +310,7 @@ public static class LayoutModelRegistry
     /// <summary>
     /// The recommended model for <paramref name="accelerator"/>, independent of any
     /// particular architecture choice — <see cref="Default"/>'s GPU-aware counterpart.
-    /// Currently routes through Heron (<see cref="HeronInt8"/>/<see cref="HeronFp16"/>)
+    /// Currently routes through Heron (<see cref="HeronInt8"/>/<see cref="Heron"/>)
     /// for both preferences, so switching accelerators doesn't also switch the model's
     /// class taxonomy underneath the caller.
     /// </summary>

@@ -1,3 +1,5 @@
+using RailReader.Core.Models;
+
 namespace RailReader.Core.Services;
 
 /// <summary>
@@ -17,8 +19,25 @@ namespace RailReader.Core.Services;
 /// </summary>
 public static class LayoutModelLocator
 {
-    /// <summary>Probes for the default model (<see cref="LayoutModelRegistry.Default"/>).</summary>
-    public static string? FindModelPath() => FindModelPath(LayoutModelRegistry.Default.FileName);
+    /// <summary>
+    /// Probes for the default model (<see cref="LayoutModelRegistry.Default"/>), else the other
+    /// Heron file. Use <see cref="FindCpuModel"/> to learn which of the two was found.
+    /// </summary>
+    public static string? FindModelPath() => FindCpuModel(LayoutModelRegistry.Default.Architecture)?.Path;
+
+    /// <summary>
+    /// The best model file on disk for running <paramref name="architecture"/> on this CPU: the
+    /// first of <see cref="LayoutModelRegistry.CpuCandidates"/> that is installed, with its
+    /// descriptor, or null if none is. Prefer this to probing for one descriptor's file: which
+    /// file is best depends on the CPU, and which is present depends on the installer.
+    /// </summary>
+    public static (LayoutModelDescriptor Descriptor, string Path)? FindCpuModel(LayoutModelArchitecture architecture)
+    {
+        foreach (var descriptor in LayoutModelRegistry.CpuCandidates(architecture))
+            if (FindModelPath(descriptor) is { } path)
+                return (descriptor, path);
+        return null;
+    }
 
     /// <summary>Probes for the file named by <paramref name="descriptor"/>.</summary>
     public static string? FindModelPath(LayoutModelDescriptor descriptor)

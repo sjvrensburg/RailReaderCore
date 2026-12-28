@@ -54,6 +54,40 @@ public class LayoutModelRegistryTests
     }
 
     [Fact]
+    public void CpuCandidates_StartWithWhatResolveReturns()
+    {
+        foreach (var architecture in Enum.GetValues<LayoutModelArchitecture>())
+        {
+            var candidates = LayoutModelRegistry.CpuCandidates(architecture);
+            Assert.Equal(LayoutModelRegistry.Resolve(architecture, AcceleratorPreference.Cpu), candidates[0]);
+            Assert.All(candidates, c => Assert.Equal(architecture, c.Architecture));
+        }
+    }
+
+    [Fact]
+    public void CpuSupportsInt8Safely_AgreesWithTheKernelsFlags()
+    {
+        // CPUID against an independent reading of the same fact, where there is one.
+        if (!OperatingSystem.IsLinux() || !System.Runtime.Intrinsics.X86.X86Base.IsSupported) return;
+        var flags = File.ReadLines("/proc/cpuinfo").First(l => l.StartsWith("flags")).Split(' ', '\t');
+        Assert.Equal(flags.Contains("avx512_vnni") || flags.Contains("avx_vnni"), LayoutModelRegistry.CpuSupportsInt8Safely);
+    }
+
+    [Fact]
+    public void DownloadScript_HasEveryModelsUrlAndHash()
+    {
+        var dir = AppContext.BaseDirectory;
+        while (dir is not null && !File.Exists(Path.Combine(dir, "RailReaderCore.slnx"))) dir = Path.GetDirectoryName(dir);
+        Assert.NotNull(dir);
+        var script = File.ReadAllText(Path.Combine(dir!, "scripts", "download-model.sh"));
+        foreach (var model in LayoutModelRegistry.All)
+        {
+            Assert.Contains(model.DownloadUrl.Replace("https://huggingface.co/", "$HF/"), script);
+            Assert.Contains(model.Sha256!, script);
+        }
+    }
+
+    [Fact]
     public void Resolve_EveryArchitectureIsHandled()
     {
         // Every enum member must resolve for both accelerators without throwing --
