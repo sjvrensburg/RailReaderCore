@@ -281,6 +281,9 @@ public static class LineDetector
     /// tightly set or scanned lines do, stay apart.</summary>
     private const float SliverMinOverlap = 0.1f;
 
+    /// <summary>How far an accent may stand from its letter, as a share of the text height.</summary>
+    private const float MaxAccentGap = 0.5f;
+
     /// <summary>A band lower than this share of the text height holds no visible glyph.</summary>
     private const float BlankBandFraction = 0.01f;
 
@@ -1017,6 +1020,12 @@ public static class LineDetector
     /// has glyphs, x-height letters at least, that overlap neither. Where columns are staggered (table
     /// cells, a caption box over two columns) it can overlap both, but its glyphs are then not beside
     /// any glyph of those lines, as a subscript is.
+    /// <para>
+    /// A mark as low as an accent or a comma need not overlap its line (#262): the hat of f̂ stands
+    /// clear of the letter, and often of the whole line. It goes to the line with the letter nearest
+    /// above or below it. For the same reason a band above the first line or below the last is
+    /// dissolved when it holds nothing but such marks.
+    /// </para>
     /// </summary>
     private static List<Band> DissolveBridges(List<GlyphBox> chars, List<(int Start, int End, Band Band)> clusters,
         float refHeight)
@@ -1025,16 +1034,15 @@ public static class LineDetector
         var bands = clusters.ConvertAll(c => c.Band);
         var bridges = new List<int>();
         var hosts = new List<int>();
-        for (int k = 1; k + 1 < clusters.Count; k++)
+        float markHeight = refHeight * PunctuationHeightFraction;
+        for (int k = 0; k < clusters.Count; k++)
         {
             // A line next to a dissolved band is a host, so it stays.
             if (bridges.Count > 0 && bridges[^1] == k - 1) continue;
             hosts.Clear();
             for (int i = clusters[k].Start; i < clusters[k].End; i++)
             {
-                float above = OverlapY(clusters[k - 1].Band, chars[i]), below = OverlapY(clusters[k + 1].Band, chars[i]);
-                int host = above >= below ? k - 1 : k + 1;
-                if (Math.Max(above, below) < chars[i].Height * SliverMinOverlap || !IsBeside(chars[i], clusters[host])) break;
+                if (HostOf(chars[i], k) is not { } host) break;
                 hosts.Add(host);
             }
             if (hosts.Count < clusters[k].End - clusters[k].Start) continue;
@@ -1051,9 +1059,40 @@ public static class LineDetector
         for (int i = bridges.Count - 1; i >= 0; i--) bands.RemoveAt(bridges[i]);
         return bands;
 
-        bool IsBeside(in GlyphBox g, in (int Start, int End, Band Band) line)
+        // The neighbour of cluster k that the glyph belongs to, or null if it is k's own.
+        int? HostOf(in GlyphBox g, int k)
         {
-            for (int i = line.Start; i < line.End; i++)
+            bool isMark = g.Height < markHeight, hasAbove = k > 0, hasBelow = k + 1 < clusters.Count;
+            if (!isMark && !(hasAbove && hasBelow)) return null;
+
+            if (isMark)
+            {
+                float toAbove = hasAbove ? LetterGap(g, k - 1) : float.PositiveInfinity;
+                float toBelow = hasBelow ? LetterGap(g, k + 1) : float.PositiveInfinity;
+                if (Math.Min(toAbove, toBelow) <= refHeight * MaxAccentGap) return toAbove <= toBelow ? k - 1 : k + 1;
+            }
+
+            // No letter right above or below, as for the comma of a subscript: go by the lines.
+            float above = hasAbove ? OverlapY(clusters[k - 1].Band, g) : float.NegativeInfinity;
+            float below = hasBelow ? OverlapY(clusters[k + 1].Band, g) : float.NegativeInfinity;
+            int host = above >= below ? k - 1 : k + 1;
+            bool near = isMark ? Math.Max(above, below) > -g.Height : Math.Max(above, below) >= g.Height * SliverMinOverlap;
+            return near && IsBeside(g, host) ? host : null;
+        }
+
+        // Vertical distance to the nearest glyph of a cluster that is straight above or below.
+        float LetterGap(in GlyphBox g, int cluster)
+        {
+            float gap = float.PositiveInfinity;
+            for (int i = clusters[cluster].Start; i < clusters[cluster].End; i++)
+                if (chars[i].Left < g.Right && chars[i].Right > g.Left)
+                    gap = Math.Min(gap, Math.Max(chars[i].DeskTop - g.DeskBottom, g.DeskTop - chars[i].DeskBottom));
+            return gap;
+        }
+
+        bool IsBeside(in GlyphBox g, int cluster)
+        {
+            for (int i = clusters[cluster].Start; i < clusters[cluster].End; i++)
                 if (chars[i].Left - g.Right <= refHeight && g.Left - chars[i].Right <= refHeight) return true;
             return false;
         }
