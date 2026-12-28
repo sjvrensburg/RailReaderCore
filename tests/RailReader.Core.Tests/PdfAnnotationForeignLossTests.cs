@@ -60,12 +60,61 @@ public class PdfAnnotationForeignLossTests
     {
         var saved = Save(Pdf(Dot), page =>
         {
-            Assert.Empty(page); // the reader doesn't surface it
+            Assert.Equal([new PointF(101, 199)], Assert.IsType<FreehandAnnotation>(Assert.Single(page)).Points);
             page.Add(new TextNoteAnnotation { X = 20, Y = 20, Text = "new" });
         });
         Assert.Contains("(dot)", saved);
         Assert.Equal([101, 101], Assert.Single(Strokes(saved)));
-        Assert.Single(AnnotationTestHelpers.ReadBack(Encoding.Latin1.GetBytes(saved)));
+        Assert.Equal(2, AnnotationTestHelpers.ReadBack(Encoding.Latin1.GetBytes(saved)).Count);
+    }
+
+    [Fact]
+    public void InkWithoutPointsIsNotReadButSurvivesASave()
+    {
+        var saved = Save(Pdf("<< /Type /Annot /Subtype /Ink /NM (empty) /Rect [100 100 102 102] /InkList [] >>"), page =>
+        {
+            Assert.Empty(page);
+            page.Add(new TextNoteAnnotation { X = 20, Y = 20, Text = "new" });
+        });
+        Assert.Contains("(empty)", saved);
+    }
+
+    private const string TwoStrokes = "<< /Type /Annot /Subtype /Ink /NM (ink) /Rect [10 10 200 200] /InkList [[20 20 60 60] [100 100 150 150]] /C [1 0 0] >>";
+
+    [Fact]
+    public void InkDeletedSavedAndRestoredKeepsItsStrokes()
+    {
+        var pdf = Pdf(TwoStrokes);
+        var file = new PdfAnnotationReader().Read(pdf);
+        var ink = Assert.Single(file.Pages[0]);
+        file.Pages[0].Clear();
+        var without = new PdfAnnotationWriter().WriteReconciled(pdf, file);
+        Assert.Empty(AnnotationTestHelpers.ReadBack(without));
+
+        file.Pages[0].Add(ink); // undo
+        var restored = Encoding.Latin1.GetString(new PdfAnnotationWriter().WriteReconciled(without, file));
+        Assert.Equal([[20, 20, 60, 60], [100, 100, 150, 150]], Strokes(restored));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void InkFromAHostWithoutStrokeLengthsDoesNotJoinThePdfs(bool recolour)
+    {
+        var saved = Save(Pdf(TwoStrokes), page =>
+        {
+            var ink = Assert.IsType<FreehandAnnotation>(Assert.Single(page));
+            ink.StrokeLengths = null; // as an older sidecar would have it
+            if (recolour) ink.Color = "#0000FF";
+        });
+        Assert.Equal([[20, 20, 60, 60], [100, 100, 150, 150]], Strokes(saved));
+    }
+
+    [Fact]
+    public void ChangingOnlyWhereStrokesEndIsWritten()
+    {
+        var saved = Save(Pdf(TwoStrokes), page => ((FreehandAnnotation)page[0]).StrokeLengths = [4]);
+        Assert.Equal([[20, 20, 60, 60, 100, 100, 150, 150]], Strokes(saved));
     }
 
     [Theory]
@@ -75,7 +124,7 @@ public class PdfAnnotationForeignLossTests
     {
         var saved = Save(Pdf(Dot, "<< /Type /Annot /Subtype /Highlight /NM (reply) /Rect [10 10 30 30] /QuadPoints [10 30 30 30 10 10 30 10] /IRT 4 0 R >>"), page =>
         {
-            var reply = Assert.Single(page);
+            var reply = page.Single(a => a.NativeId == "reply");
             Assert.Equal("dot", reply.InReplyTo);
             if (editReply) reply.Author = "edited";
             page.Add(new TextNoteAnnotation { X = 20, Y = 20, Text = "new" });

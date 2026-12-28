@@ -172,7 +172,37 @@ public record struct HighlightRect(float X, float Y, float W, float H);
 public class FreehandAnnotation : Annotation
 {
     public float StrokeWidth { get; set; } = 2f;
+
+    /// <summary>The points of every stroke, one stroke after another. A stroke of one point is a dot.</summary>
     public List<PointF> Points { get; set; } = [];
+
+    /// <summary>
+    /// How many of <see cref="Points"/> belong to each stroke, in order; null when not specified, which
+    /// means one stroke. Read it through <see cref="Strokes"/>, which copes with lengths that no longer
+    /// add up. Moving or scaling the points needs no change here.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<int>? StrokeLengths { get; set; }
+
+    /// <summary>
+    /// Each stroke as a range of <see cref="Points"/>. One stroke of all the points when
+    /// <see cref="StrokeLengths"/> is null or does not match them; none when there are no points.
+    /// </summary>
+    public IEnumerable<(int Start, int Length)> Strokes()
+    {
+        if (Points.Count == 0) yield break;
+        if (StrokeLengths is not { } lengths || lengths.Any(n => n <= 0) || lengths.Sum(n => (long)n) != Points.Count)
+        {
+            yield return (0, Points.Count);
+            yield break;
+        }
+        int start = 0;
+        foreach (int length in lengths)
+        {
+            yield return (start, length);
+            start += length;
+        }
+    }
 }
 
 public record struct PointF(float X, float Y);

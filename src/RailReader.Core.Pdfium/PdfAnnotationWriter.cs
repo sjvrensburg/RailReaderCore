@@ -270,7 +270,7 @@ public sealed class PdfAnnotationWriter
                     // PDFium can't remove /IC — are handled by delete + recreate (same /NM).
                     toDelete.Add(i);
                     recreate.Add(want);
-                    if (want is FreehandAnnotation) strokes[nm!] = PdfAnnotationReader.ReadInkStrokeLengths(annot);
+                    if (want is FreehandAnnotation { StrokeLengths: null }) strokes[nm!] = PdfAnnotationReader.ReadInkStrokeLengths(annot);
                     // Recreating drops /IRT. A link to a parent the model can name is rewritten from the
                     // model; one to a parent with no /NM can only be carried over from here.
                     if (plan is not null && string.IsNullOrEmpty(want.InReplyTo)) CarryUnnamedParentLink(annot, nm!, plan);
@@ -324,7 +324,7 @@ public sealed class PdfAnnotationWriter
 
             ann.NativeId = Guid.NewGuid().ToString();
             // Only mark it persisted if an annotation was actually written — empty-geometry
-            // annots (0 rects / <2 ink points) and Carets write nothing, and must NOT be
+            // annots (0 rects / 0 ink points) and Carets write nothing, and must NOT be
             // flagged InPdf or they'd be lost from both the PDF and the sidecar.
             if (WriteAnnotationToPage(page, ann, tx, carets))
             {
@@ -598,12 +598,12 @@ public sealed class PdfAnnotationWriter
         => !FPDFAnnot_HasKey(annot, "RD") && !FPDFAnnot_HasKey(annot, "RC") && !FPDFAnnot_HasKey(annot, "Popup")
            && ReadAnnotString(annot, "Sy") is null or "None";
 
-    /// <summary>False for markup without rects and ink of fewer than two points, for which
+    /// <summary>False for markup without rects and ink without points, for which
     /// <see cref="WriteAnnotationToPage"/> writes nothing.</summary>
     private static bool HasGeometry(Annotation ann) => ann switch
     {
         TextMarkupAnnotation m => m.Rects.Count > 0,
-        FreehandAnnotation f => f.Points.Count >= 2,
+        FreehandAnnotation f => f.Points.Count > 0,
         _ => true,
     };
 
@@ -750,12 +750,11 @@ public sealed class PdfAnnotationWriter
         }
     }
 
-    /// <param name="strokeLengths">Points per stroke of the annotation being recreated. The model holds
-    /// all strokes as one run of points, so this is what keeps them apart; ignored if it no longer adds
-    /// up to the points there are.</param>
+    /// <param name="strokeLengths">Points per stroke of the annotation being recreated, for a model that
+    /// doesn't specify them (<see cref="FreehandAnnotation.StrokeLengths"/> is null).</param>
     private static bool WriteInk(IntPtr page, FreehandAnnotation f, in PageTransform tx, List<int>? strokeLengths = null)
     {
-        if (f.Points.Count < 2) return false;
+        if (f.Points.Count == 0) return false;
 
         var annot = FPDFPage_CreateAnnot(page, FPDF_ANNOT_INK);
         if (annot == IntPtr.Zero) return false;
@@ -774,13 +773,10 @@ public sealed class PdfAnnotationWriter
                 minX = Math.Min(minX, px); minY = Math.Min(minY, py);
                 maxX = Math.Max(maxX, px); maxY = Math.Max(maxY, py);
             }
-            if (strokeLengths is null || strokeLengths.Sum() != pts.Length) strokeLengths = [pts.Length];
-            int start = 0;
-            foreach (int length in strokeLengths)
-            {
+            var source = f.StrokeLengths is null && strokeLengths is not null
+                ? new FreehandAnnotation { Points = f.Points, StrokeLengths = strokeLengths } : f;
+            foreach (var (start, length) in source.Strokes())
                 FPDFAnnot_AddInkStroke(annot, pts[start..(start + length)], (nuint)length);
-                start += length;
-            }
 
             float pad = f.StrokeWidth / 2f;
             var bounding = new FsRectF { Left = minX - pad, Bottom = minY - pad, Right = maxX + pad, Top = maxY + pad };

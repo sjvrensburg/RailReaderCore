@@ -18,12 +18,20 @@
   - `scripts/download-model.sh` fetches Heron INT8 by default on every CPU.
 - **Fix: saving could lose annotations made in other programs (#254)**
   - A dot drawn with a pen tool (ink of one point) was deleted by any save that touched its page, and a
-    reply to it lost its link. The reader still doesn't show such ink, but the writer now leaves it alone.
-  - Editing ink of several strokes joined them into one line. Recolouring, moving or re-attributing it
-    now keeps the strokes. (The app still draws them joined, as `FreehandAnnotation` holds one run of
-    points, and ink restored by undo after a save is still written as one stroke.)
+    reply to it lost its link. Dots are now read, drawn and written like other ink.
+  - Editing ink of several strokes joined them into one line in the file. The strokes now stay separate.
   - Editing a highlight, underline, squiggle or strikeout that has no `/QuadPoints` deleted it. It is now
     edited in place.
+- **Ink keeps its strokes (#255)** — `FreehandAnnotation` held one run of points, so handwriting from
+  other programs was drawn with a line from the end of each stroke to the start of the next, and ink
+  restored by undo after a save was written back as one stroke. New `StrokeLengths` (optional; null in
+  existing sidecars and for ink drawn here, meaning one stroke) and `Strokes()`, used by drawing, hit
+  testing, copy and paste, the sidecar and the PDF. `Points` still holds every point, so existing code
+  works, but a host that draws or exports `Points` itself should go through `Strokes()`. Hosts may now
+  see ink of a single point, and resize handles are gone from ink too thin to scale, where they did
+  nothing and got in the way of dragging.
+  Known limit: a dot that is recoloured or moved is rewritten without its original appearance stream, and
+  Poppler-based viewers don't draw one-point ink without it (MuPDF does). An untouched dot keeps its own.
 - **PDFium load failures are logged (#252)** — the text, link, outline, ruling, image, metadata and
   annotation readers returned an empty result, without a word, for a document or page PDFium could not
   load. They now log a warning with the reason, once per document and kind of failure.

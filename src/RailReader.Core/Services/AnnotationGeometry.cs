@@ -78,7 +78,7 @@ public static class AnnotationGeometry
                         return true;
                 return false;
             case FreehandAnnotation f when f.Points.Count > 0:
-                return DistanceToPolyline(f.Points, pageX, pageY) <= f.StrokeWidth / 2 + tolerance;
+                return f.Strokes().Min(s => DistanceToPolyline(f.Points, s.Start, s.Length, pageX, pageY)) <= f.StrokeWidth / 2 + tolerance;
             case RectAnnotation { Filled: false } r:
                 var box = new RectF(Math.Min(r.X, r.X + r.W), Math.Min(r.Y, r.Y + r.H),
                     Math.Max(r.X, r.X + r.W), Math.Max(r.Y, r.Y + r.H));
@@ -95,11 +95,17 @@ public static class AnnotationGeometry
     /// <summary>Distance from a point to the polyline through <paramref name="points"/> (to the point
     /// itself when there is only one).</summary>
     public static float DistanceToPolyline(List<PointF> points, float x, float y)
+        => DistanceToPolyline(points, 0, points.Count, x, y);
+
+    private static float DistanceToPolyline(List<PointF> points, int start, int length, float x, float y)
     {
-        if (points.Count == 1)
-            return MathF.Sqrt((x - points[0].X) * (x - points[0].X) + (y - points[0].Y) * (y - points[0].Y));
+        if (length == 1)
+        {
+            var p = points[start];
+            return MathF.Sqrt((x - p.X) * (x - p.X) + (y - p.Y) * (y - p.Y));
+        }
         float best = float.MaxValue;
-        for (int i = 1; i < points.Count; i++)
+        for (int i = start + 1; i < start + length; i++)
         {
             var (a, b) = (points[i - 1], points[i]);
             float dx = b.X - a.X, dy = b.Y - a.Y;
@@ -111,10 +117,14 @@ public static class AnnotationGeometry
         return MathF.Sqrt(best);
     }
 
+    /// <summary>Whether ink with these bounds can be scaled. A dot or an exactly level or upright line
+    /// can't, so it has no handles — they would cover it and stop it being dragged.</summary>
+    internal static bool CanResize(RectF bounds) => bounds.Width >= 1 && bounds.Height >= 1;
+
     public static ResizeHandle HitTestResizeHandle(FreehandAnnotation annotation, float pageX, float pageY, float tolerance = 8f)
     {
         var bounds = GetAnnotationBounds(annotation);
-        if (bounds is not { } rect) return ResizeHandle.None;
+        if (bounds is not { } rect || !CanResize(rect)) return ResizeHandle.None;
 
         var selRect = new RectF(rect.Left - 3, rect.Top - 3, rect.Right + 3, rect.Bottom + 3);
         var positions = GetHandlePositions(selRect);

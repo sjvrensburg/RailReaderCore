@@ -157,7 +157,7 @@ public static class AnnotationRenderer
 
     private static void DrawFreehandEphemeral(SKCanvas canvas, FreehandAnnotation freehand)
     {
-        if (freehand.Points.Count < 2) return;
+        if (freehand.Points.Count == 0) return;
 
         var path = s_previewFreehandPath ??= new SKPath();
         path.Reset();
@@ -172,9 +172,14 @@ public static class AnnotationRenderer
     private static void BuildFreehandPath(SKPath path, FreehandAnnotation freehand)
     {
         var points = freehand.Points;
-        path.MoveTo(points[0].X, points[0].Y);
-        for (int i = 1; i < points.Count; i++)
-            path.LineTo(points[i].X, points[i].Y);
+        foreach (var (start, length) in freehand.Strokes())
+        {
+            path.MoveTo(points[start].X, points[start].Y);
+            // A dot: a line to itself, which the round cap turns into a disc.
+            if (length == 1) path.LineTo(points[start].X, points[start].Y);
+            for (int i = start + 1; i < start + length; i++)
+                path.LineTo(points[i].X, points[i].Y);
+        }
     }
 
     private static SKPaint GetFillPaint()
@@ -295,7 +300,7 @@ public static class AnnotationRenderer
 
     private static void DrawFreehand(SKCanvas canvas, FreehandAnnotation freehand, SKColor color)
     {
-        if (freehand.Points.Count < 2) return;
+        if (freehand.Points.Count == 0) return;
 
         var path = GetOrCreateFreehandPath(freehand);
         var paint = GetStrokePaint();
@@ -313,7 +318,7 @@ public static class AnnotationRenderer
     private static SKPath GetOrCreateFreehandPath(FreehandAnnotation freehand)
     {
         var paths = s_freehandPaths ??= new();
-        int pointsHash = ComputePointsHash(freehand.Points);
+        int pointsHash = ComputePointsHash(freehand);
 
         if (paths.TryGetValue(freehand, out var cache) && cache.PointsHash == pointsHash)
             return cache.Path;
@@ -334,12 +339,14 @@ public static class AnnotationRenderer
         return path;
     }
 
-    /// <summary>Order-sensitive hash over the full point list, including its count.</summary>
-    private static int ComputePointsHash(List<PointF> points)
+    /// <summary>Order-sensitive hash over the full point list, including its count, and where strokes end.</summary>
+    private static int ComputePointsHash(FreehandAnnotation freehand)
     {
         var hash = new HashCode();
-        hash.Add(points.Count);
-        foreach (var p in points)
+        hash.Add(freehand.Points.Count);
+        foreach (int length in freehand.StrokeLengths ?? [])
+            hash.Add(length);
+        foreach (var p in freehand.Points)
         {
             hash.Add(p.X);
             hash.Add(p.Y);
@@ -622,7 +629,7 @@ public static class AnnotationRenderer
         canvas.DrawRect(selRect, dashPaint);
 
         // Draw resize handles for freehand annotations
-        if (annotation is FreehandAnnotation)
+        if (annotation is FreehandAnnotation && AnnotationGeometry.CanResize(new RectF(rect.Left, rect.Top, rect.Right, rect.Bottom)))
             DrawResizeHandles(canvas, selRect);
     }
 

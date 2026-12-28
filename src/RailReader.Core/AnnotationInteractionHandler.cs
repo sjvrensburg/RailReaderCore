@@ -972,7 +972,7 @@ public sealed class AnnotationInteractionHandler
     {
         if (_resizeOriginalPoints is null) return;
         var oldBounds = _resizeStartBounds;
-        if (oldBounds.Width < 1 || oldBounds.Height < 1) return;
+        if (!AnnotationGeometry.CanResize(oldBounds)) return;
 
         var newBounds = AnnotationGeometry.ComputeNewBounds(oldBounds, _resizeHandle, pageX, pageY, _dragStartPageX, _dragStartPageY);
 

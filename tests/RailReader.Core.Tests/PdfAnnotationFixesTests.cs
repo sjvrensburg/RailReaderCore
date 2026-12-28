@@ -56,7 +56,7 @@ public class PdfAnnotationFixesTests
         Annotation ann = kind switch
         {
             "highlight" => new HighlightAnnotation { Rects = [] },               // 0 rects
-            _ => new FreehandAnnotation { Points = [new PointF(10, 10)] },       // < 2 points
+            _ => new FreehandAnnotation { Points = [] },                         // 0 points
         };
         var file = OnePage(ann);
 
