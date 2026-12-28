@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.105.0 — Lines, highlights and exported text right again with PDFium 162 (2026-12-28)
+
+- **Fix: three things PDFium 162 changed by giving spaces boxes with no height (#259; since 0.103.0)**
+  - Subscripts, or just the comma in one, could split off their line of prose as a line of their own. A
+    band under 60% of the height of a line it overlaps now joins that line. This also repairs many
+    display equations that were split before 0.103.0 (numerators, sum limits), so their line counts drop.
+  - A highlight over a line without descenders broke into one rectangle per word. PDFs whose spaces
+    PDFium generates itself (most pdfTeX papers) had this before 0.103.0 too.
+  - Block text, and so Markdown export, could join the last word of a line to the first of the next
+    ("the" + "Bayesian" as "theBayesian").
+- **Fix: lines with many dashes or dots** — in contents lists and dashed tables, letters and leaders
+  came out as separate lines. The line-split threshold no longer uses the height of a dash.
+- Rows holding nothing but spaces are no longer lines.
+
 ## 0.104.0 — INT8 layout models work without VNNI; other programs' ink survives a save (2026-12-28)
 
 - **Fix: INT8 layout models are now correct on CPUs without VNNI (#243)** (Intel before Ice Lake, AMD
@@ -4422,7 +4436,7 @@ the first working RailReaderLite prototype.
   reuses the cached document without blowing up; `Dispose()` is
   idempotent. Total suite 375 → **378 / 378** pass.
 
-## Unreleased
+## 0.105.0 — Lines, highlights and exported text right again with PDFium 162 (2026-12-28)
 
 Scaffolding for [#14](https://github.com/sjvrensburg/RailReaderCore/issues/14) — a pure-managed text-only layout analyzer for Lite/web/mobile, modelled on
 huridocs's fast pipeline (`pdftohtml` → tabular features → two LightGBM

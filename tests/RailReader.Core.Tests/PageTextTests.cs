@@ -87,4 +87,37 @@ public class PageTextTests
         Assert.Equal("", result);
         Assert.False(truncated);
     }
+
+    [Fact]
+    public void BlockText_KeepsTheLineBreak_WhenTheTrailingSpaceIsPastTheBox()
+    {
+        // PDFium 162 keeps a line's trailing space and anchors the line break to it: both lie
+        // outside a box drawn round the ink.
+        const string text = "of the \r\nBay";
+        var boxes = new List<CharBox>();
+        for (int i = 0; i < 6; i++) boxes.Add(new CharBox(i, 10 + i * 6, 10, 15 + i * 6, 20));
+        for (int i = 6; i < 9; i++) boxes.Add(new CharBox(i, 47, 20, 47, 20));
+        for (int i = 9; i < 12; i++) boxes.Add(new CharBox(i, 10 + (i - 9) * 6, 30, 15 + (i - 9) * 6, 40));
+        var page = new PageText(text, boxes);
+        var block = new LayoutBlock { BBox = new BBox(8, 8, 38, 34) };
+
+        Assert.Equal(text, page.ExtractBlockText(block));
+        Assert.Equal(text, Assert.Single(page.ExtractBlockTexts([block])));
+        Assert.Equal("of the", page.ExtractBlockText(block, 8, out bool truncated));
+        Assert.True(truncated);
+    }
+
+    [Fact]
+    public void BlockText_SkippedTextOfAnotherColumn_LeavesItsLineBreak()
+    {
+        // "ab" and "cd" are in the box; "XY" between them is in the next column.
+        const string text = "ab\nXY\ncd";
+        var boxes = new List<CharBox>
+        {
+            new(0, 10, 10, 15, 20), new(1, 16, 10, 21, 20), new(2, 90, 20, 90, 20),
+            new(3, 80, 10, 85, 20), new(4, 86, 10, 91, 20), new(5, 90, 20, 90, 20),
+            new(6, 10, 30, 15, 40), new(7, 16, 30, 21, 40),
+        };
+        Assert.Equal("ab\ncd", new PageText(text, boxes).ExtractTextInRect(8, 8, 30, 42));
+    }
 }

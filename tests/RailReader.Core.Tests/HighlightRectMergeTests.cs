@@ -76,4 +76,18 @@ public class HighlightRectMergeTests
         Assert.Equal(104f, r.Y, 0.5f);
         Assert.Equal(123f, r.Y + r.H, 0.5f);
     }
+
+    [Fact]
+    public void SpaceWithNoHeightOnTheBaseline_DoesNotSplitTheLine()
+    {
+        // #259: "HI HI" has no descender, so the space only touches the band.
+        var chars = new List<CharBox>
+        {
+            Box(0, 72, 91.6f, 80, 100), Box(1, 82, 91.6f, 83, 100),
+            Box(2, 85, 100, 85, 100),
+            Box(3, 88, 91.6f, 96, 100), Box(4, 98, 91.6f, 99, 100),
+        };
+        var r = Assert.Single(AnnotationInteractionHandler.BuildHighlightRects(new PageText("HI HI", chars), 0, 5));
+        Assert.Equal(8.4f, r.H, 0.01f);
+    }
 }

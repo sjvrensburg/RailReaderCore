@@ -255,6 +255,30 @@ public record PageText(string Text, List<CharBox> CharBoxes)
     }
 
     /// <summary>
+    /// Appends character <paramref name="i"/>, first putting back whitespace that a geometric
+    /// selection skipped between it and the character before. A line's trailing space, and the line
+    /// break PDFium anchors to it, can lie just past the edge of a box that holds the whole line;
+    /// without them the last word runs into the first of the next line ("the" + "Bayesian").
+    /// </summary>
+    private void AppendChar(System.Text.StringBuilder buf, ref int prev, int i)
+    {
+        if (prev >= 0 && i > prev + 1 && !char.IsWhiteSpace(Text[prev]) && !char.IsWhiteSpace(Text[i]))
+        {
+            int from = prev + 1, to = from;
+            while (to < i && char.IsWhiteSpace(Text[to])) to++;
+            if (to == from)
+            {
+                // Other text follows directly (another column's, say): use what precedes this one.
+                from = to = i;
+                while (from > prev + 1 && char.IsWhiteSpace(Text[from - 1])) from--;
+            }
+            buf.Append(Text, from, to - from);
+        }
+        buf.Append(Text[i]);
+        prev = i;
+    }
+
+    /// <summary>
     /// Extracts text whose character midpoints fall within the given rectangle.
     /// Returns null if no characters match.
     /// </summary>
@@ -263,9 +287,10 @@ public record PageText(string Text, List<CharBox> CharBoxes)
         var indices = IndicesInRect(left, top, right, bottom);
         if (indices.Count == 0) return null;
         indices.Sort();
-        var buf = new char[indices.Count];
-        for (int i = 0; i < indices.Count; i++) buf[i] = Text[indices[i]];
-        return new string(buf).Trim();
+        var buf = new System.Text.StringBuilder(indices.Count);
+        int prev = -1;
+        foreach (int i in indices) AppendChar(buf, ref prev, i);
+        return buf.ToString().Trim();
     }
 
     /// <summary>
@@ -309,6 +334,7 @@ public record PageText(string Text, List<CharBox> CharBoxes)
             var indices = IndicesInRect(bbox.X, bbox.Y, bbox.X + bbox.W, bbox.Y + bbox.H);
             indices.Sort();
             buf.Clear();
+            int prev = -1;
             foreach (int i in indices)
             {
                 if (claims)
@@ -316,7 +342,7 @@ public record PageText(string Text, List<CharBox> CharBoxes)
                     if (claimed[i]) continue;
                     claimed[i] = true;
                 }
-                buf.Append(Text[i]);
+                AppendChar(buf, ref prev, i);
             }
             texts[b] = buf.ToString().Trim();
         }
@@ -340,15 +366,19 @@ public record PageText(string Text, List<CharBox> CharBoxes)
         var indices = IndicesInRect(bbox.X, bbox.Y, bbox.X + bbox.W, bbox.Y + bbox.H);
         if (indices.Count == 0) return "";
         indices.Sort();
-        // The preview is the lowest-indexed maxChars characters; anything beyond
-        // that means the block was truncated.
-        truncated = indices.Count > maxChars;
-        int take = Math.Min(indices.Count, maxChars);
+        // The preview is the first maxChars characters; anything beyond that means the block was
+        // truncated.
+        var buf = new System.Text.StringBuilder(Math.Min(indices.Count, maxChars));
+        int prev = -1;
+        foreach (int i in indices)
+        {
+            if (buf.Length >= maxChars) { truncated = true; break; }
+            AppendChar(buf, ref prev, i);
+        }
+        if (buf.Length > maxChars) { truncated = true; buf.Length = maxChars; }
         // Don't slice through a surrogate pair at the cut.
-        if (truncated && take > 0 && char.IsHighSurrogate(Text[indices[take - 1]])) take--;
-        var buf = new char[take];
-        for (int i = 0; i < take; i++) buf[i] = Text[indices[i]];
-        return new string(buf).Trim();
+        if (truncated && char.IsHighSurrogate(buf[^1])) buf.Length--;
+        return buf.ToString().Trim();
     }
 }
 

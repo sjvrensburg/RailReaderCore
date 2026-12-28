@@ -1096,6 +1096,10 @@ public sealed class AnnotationInteractionHandler
             var cb = pageText.CharBoxes[i];
             if (cb.Left == 0 && cb.Right == 0 && cb.Top == 0 && cb.Bottom == 0) continue;
 
+            // A box with no height is a space (PDFium gives most of them one on the baseline). It
+            // overlaps nothing when the line has no descender, so it must not start a rect (#259).
+            if (cb.Bottom <= cb.Top) continue;
+
             if (!hasRect)
             {
                 curLeft = cb.Left; curTop = cb.Top; curRight = cb.Right; curBottom = cb.Bottom;
