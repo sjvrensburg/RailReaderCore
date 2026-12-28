@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.104.0 — INT8 layout models work without VNNI; other programs' ink survives a save (2026-12-28)
 
 - **Fix: INT8 layout models are now correct on CPUs without VNNI (#243)** (Intel before Ice Lake, AMD
   before Zen 4). ONNX Runtime's fast 8-bit convolutions overflow there. The analyzers now turn on its
