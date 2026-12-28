@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.107.2 — a subscript's comma stays on its line in tight text too (2026-12-28)
+
+- **Fix: in tightly set text, the comma of a low subscript still joined the line below (#266)** — a tall
+  letter of the next line was close enough to take it. A low mark now goes to the line of the character
+  next to it in the text, if the two are level. This also puts back decimal points in tight tables, and
+  spaces that PDFium gives a thin box.
+
 ## 0.107.1 — a subscript's comma stays on its line (2026-12-28)
 
 - **Fix: the comma of a subscript could join the line below (#264; since 0.107.0)** — when a tall letter
