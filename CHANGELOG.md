@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.106.0 — Large subscripts stay on their line (2026-12-28)
 
 - **Fix: paragraphs with large subscripts could still gain a line (#259)** — in tightly set text, the
   subscripts of subscripts, or the limits of an integral, were grouped with the raised glyphs of the
