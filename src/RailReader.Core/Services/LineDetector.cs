@@ -979,10 +979,11 @@ public static class LineDetector
 
     // Raw* fields stay in page space; Desk* are sheared. Both are needed: membership tests
     // compare against the block's own axis-aligned box and so must use raw values, while
-    // every ordering and grouping decision must use the sheared ones.
+    // every ordering and grouping decision must use the sheared ones. Order is the glyph's place in
+    // the text, which sorting by position loses.
     private readonly record struct GlyphBox(
         float MidY, float DeskMidY, float DeskTop, float DeskBottom,
-        float Height, float Left, float Right);
+        float Height, float Left, float Right, int Order);
 
     // Vertical+horizontal extent of one detected line, accumulated before being
     // converted to a LineInfo. Top/Bottom are in DESKEWED space (so two adjacent lines on a
@@ -1015,6 +1016,96 @@ public static class LineDetector
         public readonly LineInfo ToLineInfo(float pivotX, float skewTan)
             => new(ReskewY((Left + Right) * 0.5f, CenterY, pivotX, skewTan),
                    Bottom - Top, Left, Right - Left);
+    }
+
+    /// <summary>
+    /// Moves marks (commas, dots, dashes) that were clustered with the line above or below back to their
+    /// own. The middle of a subscript's comma is so low that a tall letter of the next line, whose middle
+    /// is higher than that of the x-height letters, can fall within the split threshold of it; the comma
+    /// then opens the next line's cluster (#266). A mark goes to the line of the glyph next to it in the
+    /// text if that glyph is level with it, and more so than the one on its other side.
+    /// <para>
+    /// Position alone does not tell a comma from an accent, which can be level with a descender of the line
+    /// above. The accent's neighbours in the text are the letters of its own line, below it.
+    /// </para>
+    /// </summary>
+    private static (List<GlyphBox> Chars, List<(int Start, int End, Band Band)> Clusters) ReturnMarks(
+        List<GlyphBox> chars, List<(int Start, int End, Band Band)> clusters, float refHeight)
+    {
+        float markHeight = refHeight * PunctuationHeightFraction;
+        var byOrder = new int[chars.Max(c => c.Order) + 1];   // -1: lifted out, or in a blank cluster
+        Array.Fill(byOrder, -1);
+        var line = new int[chars.Count];
+        for (int k = 0; k < clusters.Count; k++)
+            for (int i = clusters[k].Start; i < clusters[k].End; i++)
+            {
+                byOrder[chars[i].Order] = i;
+                line[i] = k;
+            }
+
+        var target = (int[])line.Clone();
+        bool any = false;
+        foreach (int i in byOrder)
+        {
+            if (i < 0 || chars[i].Height >= markHeight) continue;
+            float own = 0, other = MarkBesideMinOverlap;
+            foreach (int step in (ReadOnlySpan<int>)[-1, 1])
+            {
+                if (TextNeighbour(i, step) is not { } j) continue;
+                float level = (Math.Min(chars[i].DeskBottom, chars[j].DeskBottom)
+                    - Math.Max(chars[i].DeskTop, chars[j].DeskTop)) / chars[i].Height;
+                if (line[j] == line[i]) own = Math.Max(own, level);
+                else if (level >= other) (other, target[i]) = (level, line[j]);
+            }
+            if (target[i] == line[i]) continue;
+            if (own >= other) target[i] = line[i];
+            else any = true;
+        }
+        if (!any) return (chars, clusters);
+
+        var groups = clusters.ConvertAll(_ => new List<GlyphBox>());
+        foreach (int i in byOrder)
+            if (i >= 0) groups[target[i]].Add(chars[i]);
+        var regrouped = new List<GlyphBox>(chars.Count);
+        var result = new List<(int Start, int End, Band Band)>(clusters.Count);
+        foreach (var group in groups)
+        {
+            if (group.Count == 0) continue;
+            int start = regrouped.Count;
+            regrouped.AddRange(group);
+            result.Add((start, regrouped.Count, BandOf(regrouped, start, regrouped.Count)));
+        }
+        return (regrouped, result);
+
+        // The nearest glyph before or after this one in the text that is not a mark itself, unless there
+        // is a gap on the way, such as the end of the line.
+        int? TextNeighbour(int i, int step)
+        {
+            var from = chars[i];
+            for (int o = from.Order + step; o >= 0 && o < byOrder.Length; o += step)
+            {
+                if (byOrder[o] < 0) continue;
+                var g = chars[byOrder[o]];
+                if (g.Left - from.Right > refHeight || from.Left - g.Right > refHeight) return null;
+                if (g.Height >= markHeight) return byOrder[o];
+                from = g;
+            }
+            return null;
+        }
+    }
+
+    private static Band BandOf(List<GlyphBox> sorted, int start, int endExclusive)
+    {
+        float minTop = float.PositiveInfinity, maxBottom = float.NegativeInfinity;
+        float minLeft = float.PositiveInfinity, maxRight = float.NegativeInfinity;
+        for (int i = start; i < endExclusive; i++)
+        {
+            if (sorted[i].DeskTop < minTop) minTop = sorted[i].DeskTop;
+            if (sorted[i].DeskBottom > maxBottom) maxBottom = sorted[i].DeskBottom;
+            if (sorted[i].Left < minLeft) minLeft = sorted[i].Left;
+            if (sorted[i].Right > maxRight) maxRight = sorted[i].Right;
+        }
+        return new Band(minTop, maxBottom, minLeft, maxRight);
     }
 
     /// <summary>
@@ -1174,7 +1265,7 @@ public static class LineDetector
             // small for its internal shear to matter, and keeping heights untouched means the
             // median-height threshold below is unaffected by skew.
             float shift = (midX - pivotX) * skewTan;
-            chars.Add(new GlyphBox(midY, midY - shift, c.Top - shift, c.Bottom - shift, h, c.Left, c.Right));
+            chars.Add(new GlyphBox(midY, midY - shift, c.Top - shift, c.Bottom - shift, h, c.Left, c.Right, chars.Count));
         }
 
         if (chars.Count == 0) return [];
@@ -1247,6 +1338,7 @@ public static class LineDetector
         if (clusters.Count == 0) return [];
 
         // Not for math, where the parts of stacked rows overlap by design.
+        if (excludeOversizeSpanners) (chars, clusters) = ReturnMarks(chars, clusters, refHeight);
         var bands = excludeOversizeSpanners ? DissolveBridges(chars, clusters, refHeight) : clusters.ConvertAll(c => c.Band);
 
         // Re-attach the lifted oversize glyphs. Each glyph's span and target line are
@@ -1292,20 +1384,6 @@ public static class LineDetector
         foreach (var b in bands)
             lines.Add(b.ToLineInfo(pivotX, skewTan));
         return lines;
-
-        static Band BandOf(List<GlyphBox> sorted, int start, int endExclusive)
-        {
-            float minTop = float.PositiveInfinity, maxBottom = float.NegativeInfinity;
-            float minLeft = float.PositiveInfinity, maxRight = float.NegativeInfinity;
-            for (int i = start; i < endExclusive; i++)
-            {
-                if (sorted[i].DeskTop < minTop) minTop = sorted[i].DeskTop;
-                if (sorted[i].DeskBottom > maxBottom) maxBottom = sorted[i].DeskBottom;
-                if (sorted[i].Left < minLeft) minLeft = sorted[i].Left;
-                if (sorted[i].Right > maxRight) maxRight = sorted[i].Right;
-            }
-            return new Band(minTop, maxBottom, minLeft, maxRight);
-        }
     }
 
     /// <summary>

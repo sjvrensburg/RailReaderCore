@@ -804,6 +804,41 @@ public class LineDetectorTests
         Assert.Equal(above ? letterTop : markTop, lines[1].Y - lines[1].Height / 2, 0.01f);
     }
 
+    /// <summary>
+    /// #266: a low mark clustered with the tall letters of the next line. As a subscript's comma it stands
+    /// beside the n in the text; as a bar its text neighbours are the letters of its own line, although it
+    /// is just as level with that n. Boxes of the comma, n and tall letter are from Noto Sans.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void MarkClusteredWithTheNextLine_GoesByItsNeighboursInTheText(bool isComma)
+    {
+        var boxes = new List<CharBox>();
+        void Put(float x, float top, float bottom, float width = 4) => boxes.Add(new CharBox(boxes.Count, x, top, x + width, bottom));
+        for (int i = 0; i < 40; i++)
+        {
+            if (i == 20)
+            {
+                if (isComma) Put(140.5f, 102.30f, 103.77f, 1);
+                Put(142, 99.7f, 103.0f, 2.5f);
+            }
+            else Put(40 + i * 5, 94.54f, 100f);
+        }
+        for (int i = 0; i < 40; i++)
+        {
+            Put(40 + i * 5, i % 3 == 0 ? 104.40f : 106.54f, 112);
+            if (i == 20 && !isComma) Put(140.5f, 102.30f, 103.77f, 1);
+        }
+
+        var lines = LineDetector.DetectLines(
+            new LayoutBlock { Role = BlockRole.Text, BBox = new BBox(35, 90, 220, 26) }, boxes, [], 0, 0, 1, 1);
+
+        Assert.Equal(2, lines.Count);
+        Assert.Equal(isComma ? 103.77f : 103.0f, lines[0].Y + lines[0].Height / 2, 0.01f);
+        Assert.Equal(isComma ? 104.40f : 102.30f, lines[1].Y - lines[1].Height / 2, 0.01f);
+    }
+
     [Fact]
     public void Hat_AboveTheFirstLine_IsNotALine()
     {
