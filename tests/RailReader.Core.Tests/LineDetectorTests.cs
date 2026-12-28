@@ -647,4 +647,78 @@ public class LineDetectorTests
         Assert.True(mathLines.Count < textLines.Count,
             $"math({mathLines.Count}) should merge tighter than text({textLines.Count})");
     }
+
+    private static List<LineInfo> Normalize(params (float Top, float Bottom)[] bands)
+        => LineDetector.NormalizeLines(
+            bands.Select(b => new LineInfo((b.Top + b.Bottom) / 2, b.Bottom - b.Top, 40, 300)).ToList(), new BBox(0, 0, 400, 400));
+
+    [Theory]
+    [InlineData(665.64f)]   // PDFium 162: a space has no height
+    [InlineData(665.63f)]   // PDFium 147: a hairline
+    public void SubscriptComma_StaysOnItsLine_WhateverHeightSpacesHave(float spaceTop)
+    {
+        // #259: "none" twelve times on one baseline, the sixth with a subscript "1,".
+        var boxes = new List<CharBox>();
+        float x = 40;
+        void Put(float top, float bottom, float width)
+        {
+            boxes.Add(new CharBox(boxes.Count, x, top, x + width, bottom));
+            x += width + 0.4f;
+        }
+        for (int word = 0; word < 12; word++)
+        {
+            for (int i = 0; i < 4; i++) Put(661.70f, 665.70f, 3.5f);
+            if (word == 5) { Put(663.46f, 667.74f, 1.8f); Put(667.10f, 668.63f, 0.9f); }
+            boxes.Add(new CharBox(boxes.Count, x, spaceTop, x, 665.64f));
+            x += 2.5f;
+        }
+        var block = new LayoutBlock { Role = BlockRole.Text, BBox = new BBox(30, 655, 400, 20) };
+
+        var line = Assert.Single(LineDetector.DetectLines(block, boxes, [], 0, 0, 1, 1));
+        Assert.Equal(668.63f, line.Y + line.Height / 2, 0.01f);
+    }
+
+    [Fact]
+    public void Sliver_JoinsTheLineItOverlapsMore()
+    {
+        var lines = Normalize((10, 20), (19, 23), (22.5f, 32.5f));
+        Assert.Equal(2, lines.Count);
+        Assert.Equal(13f, lines[0].Height, 0.01f);
+        Assert.Equal(10f, lines[1].Height, 0.01f);
+    }
+
+    [Fact]
+    public void LineThatTookInASliver_DoesNotSwallowTheNextLine()
+    {
+        // With the sliver above it the first line is 19 high, so the second (10) is under 60% of it
+        // and overlaps it; judged on the bands as detected, the two are lines of their own.
+        Assert.Equal(2, Normalize((1, 6), (5, 20), (18, 28)).Count);
+    }
+
+    [Fact]
+    public void ShortBandThatOnlyTouches_StaysALine()
+        => Assert.Equal(2, Normalize((10, 30), (29.9f, 40)).Count);
+
+    [Fact]
+    public void DashesOutnumberingLetters_DoNotShatterTheRow()
+    {
+        // A dashed rule, then a row whose letters differ in mid-Y by more than a dash is high.
+        var boxes = new List<CharBox>();
+        for (int i = 0; i < 90; i++) boxes.Add(new CharBox(i, 20 + i * 4, 20, 23 + i * 4, 21));
+        float[] tops = [40, 42.5f, 40, 42.5f, 40, 42.5f, 40, 42.5f, 40, 42.5f, 40, 42.5f];
+        for (int i = 0; i < tops.Length; i++)
+            boxes.Add(new CharBox(90 + i, 20 + i * 7, tops[i], 26 + i * 7, i % 3 == 0 ? 50.5f : 48));
+        var block = new LayoutBlock { Role = BlockRole.Table, BBox = new BBox(10, 10, 380, 60) };
+
+        Assert.Equal(2, LineDetector.DetectLines(block, boxes, [], 0, 0, 1, 1).Count);
+    }
+
+    [Fact]
+    public void RowOfHairlineSpaces_IsNotALine()
+    {
+        var (block, chars) = MakeLines(lineCount: 1, charsPerLine: 20);
+        chars.Add(new CharBox(chars.Count, 100, 129.99f, 103, 130));
+        block.BBox = new BBox(90, 90, 200, 60);
+        Assert.Single(LineDetector.DetectLines(block, chars, [], 0, 0, 1, 1));
+    }
 }

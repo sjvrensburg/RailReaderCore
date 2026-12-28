@@ -339,7 +339,7 @@ When the user changes a setting in the UI, the UI mutates `AppConfig` directly, 
 `LineDetector.DetectLines(block, charBoxes, rgbBytes, …)` applies three strategies:
 
 1. **Atomic-class collapse** — pure-visual blocks (`chart`, `image`, `header_image`, `footer_image`, `table`) become a single line spanning the full block. Equations and algorithms are deliberately *not* atomic — stepwise derivations read line-by-line.
-2. **PDFium char-box clustering** — when `IPdfTextService.ExtractPageText` returned per-character bounding boxes, cluster them by mid-Y with a 1.0× median-char-height split threshold. Subscripts and superscripts stay on their parent line; line height spans from cluster `min-top` to `max-bottom` so ascenders/descenders aren't clipped.
+2. **PDFium char-box clustering** — when `IPdfTextService.ExtractPageText` returned per-character bounding boxes, cluster them by mid-Y with a 1.0× median-char-height split threshold. Subscripts and superscripts stay on their parent line; line height spans from cluster `min-top` to `max-bottom` so ascenders/descenders aren't clipped. Spaces must not matter here: most have a box with no height, and `FPDFText_IsGenerated` can't tell typed ones apart since PDFium 162. Don't give them height back (on 2,857 corpus pages that changed 9× more blocks than PDFium 162 itself did, #259); `NormalizeLines` attaches split-off slivers instead.
 3. **OCR line boxes** — when an `IOcrService` is wired and the page has no text layer, the
    detected text lines are used in preference to pixel projection (they are real detections,
    not density peaks). Lines are assigned to a block by centre-in-band plus ≥60% width overlap

@@ -274,6 +274,16 @@ public static class LineDetector
         return lines;
     }
 
+    /// <summary>A band shorter than this share of a line it overlaps is part of that line.</summary>
+    private const float SliverHeightFraction = 0.6f;
+
+    /// <summary>Share of a sliver's height that must overlap its line. Bands that merely touch, as
+    /// tightly set or scanned lines do, stay apart.</summary>
+    private const float SliverMinOverlap = 0.1f;
+
+    /// <summary>A band lower than this share of the text height holds no visible glyph.</summary>
+    private const float BlankBandFraction = 0.01f;
+
     /// <summary>
     /// Enforces the invariants every line consumer (rail stepping, snap, line
     /// focus/highlight, and chunk concatenation) silently assumes: positive
@@ -326,6 +336,22 @@ public static class LineDetector
 
         if (!mergeOverlaps) return clamped;
 
+        float Overlap(in LineInfo a, in LineInfo b)
+        {
+            float ak = Key(a, pivotX, skewTan), bk = Key(b, pivotX, skewTan);
+            return Math.Min(ak + a.Height / 2f, bk + b.Height / 2f) - Math.Max(ak - a.Height / 2f, bk - b.Height / 2f);
+        }
+
+        LineInfo Union(in LineInfo a, in LineInfo b)
+        {
+            float ak = Key(a, pivotX, skewTan), bk = Key(b, pivotX, skewTan);
+            float nt = Math.Min(ak - a.Height / 2f, bk - b.Height / 2f), nb = Math.Max(ak + a.Height / 2f, bk + b.Height / 2f);
+            float nx = Math.Min(a.X, b.X), nr = Math.Max(a.X + a.Width, b.X + b.Width);
+            // Put the merged band back in page space at ITS centre-X, matching how every line
+            // arrived here.
+            return new LineInfo(ReskewY((nx + nr) / 2f, (nt + nb) / 2f, pivotX, skewTan), nb - nt, nx, nr - nx);
+        }
+
         // Merge lines whose vertical bands overlap by > 50% of the smaller.
         var merged = new List<LineInfo>(clamped.Count);
         foreach (var l in clamped)
@@ -333,24 +359,44 @@ public static class LineDetector
             if (merged.Count > 0)
             {
                 var p = merged[^1];
-                float pk = Key(p, pivotX, skewTan), lk = Key(l, pivotX, skewTan);
-                float pt = pk - p.Height / 2f, pb = pk + p.Height / 2f;
-                float lt = lk - l.Height / 2f, lb = lk + l.Height / 2f;
-                float ov = Math.Min(pb, lb) - Math.Max(pt, lt);
-                if (ov > 0.5f * Math.Min(p.Height, l.Height))
+                if (Overlap(p, l) > 0.5f * Math.Min(p.Height, l.Height))
                 {
-                    float nt = Math.Min(pt, lt), nb = Math.Max(pb, lb);
-                    float nx = Math.Min(p.X, l.X), nr = Math.Max(p.X + p.Width, l.X + l.Width);
-                    // Put the merged band back in page space at ITS centre-X, matching how
-                    // every line arrived here.
-                    float ny = ReskewY((nx + nr) / 2f, (nt + nb) / 2f, pivotX, skewTan);
-                    merged[^1] = new LineInfo(ny, nb - nt, nx, nr - nx);
+                    merged[^1] = Union(p, l);
                     continue;
                 }
             }
             merged.Add(l);
         }
-        return merged;
+
+        // A sliver — a band much shorter than the line it overlaps — is part of that line: the subscripts (or just the comma in "θ₁,ₙ") that fell past the split
+        // threshold (#259). Between two lines it goes to the one it overlaps more.
+        // Hosts are chosen from the bands as they stand, before any sliver is added: a line that
+        // grew by one would otherwise overlap, and swallow, the real line next to it.
+        var host = new int[merged.Count];
+        bool any = false;
+        for (int i = 0; i < merged.Count; i++)
+        {
+            float before = i > 0 && IsSliverOf(merged[i], merged[i - 1]) ? Overlap(merged[i], merged[i - 1]) : 0f;
+            float after = i + 1 < merged.Count && IsSliverOf(merged[i], merged[i + 1]) ? Overlap(merged[i], merged[i + 1]) : 0f;
+            host[i] = before <= 0f && after <= 0f ? i : before >= after ? i - 1 : i + 1;
+            any |= host[i] != i;
+        }
+        if (!any) return merged;
+
+        var result = new List<LineInfo>(merged.Count);
+        int lastRoot = -1;
+        for (int i = 0; i < merged.Count; i++)
+        {
+            int root = i;
+            while (host[root] != root) root = host[root];   // ends: every host is taller than its sliver
+            if (root == lastRoot) result[^1] = Union(result[^1], merged[i]);
+            else result.Add(merged[i]);
+            lastRoot = root;
+        }
+        return result;
+
+        bool IsSliverOf(in LineInfo l, in LineInfo of)
+            => l.Height < of.Height * SliverHeightFraction && Overlap(l, of) >= l.Height * SliverMinOverlap;
     }
 
     // One glyph's horizontal extent, kept while splitting a table row into cells.
@@ -843,17 +889,32 @@ public static class LineDetector
     /// sorted ascending. For fully-populated tables (no short cluster) this is the plain median.
     /// </summary>
     internal static float RobustGapThreshold(List<float> heights)
+        => MedianTextHeight(heights) * CellGapMultiplier;
+
+    /// <summary>Glyphs shorter than this share of <see cref="TallGlyphHeight"/> are dashes and dots.</summary>
+    private const float PunctuationHeightFraction = 0.4f;
+
+    /// <summary>The 90th-percentile height: a digit or letter, never a dash. <paramref name="heights"/>
+    /// must be sorted ascending and not empty.</summary>
+    private static float TallGlyphHeight(IReadOnlyList<float> heights)
+        // Clamped because float rounding of Count*0.9f can land on Count for large inputs.
+        => heights[Math.Min(heights.Count - 1, (int)(heights.Count * 0.9f))];
+
+    /// <summary>
+    /// Median height of a set of glyphs, counting only those at least 40% as tall as the
+    /// 90th-percentile glyph, so that dashes, dot leaders and the hairline boxes some spaces have
+    /// don't drag it below the size of the text. <paramref name="heights"/> must be sorted
+    /// ascending and not empty.
+    /// </summary>
+    internal static float MedianTextHeight(IReadOnlyList<float> heights)
     {
-        // Clamp the percentile index: float rounding of Count*0.9f can land on Count for large
-        // inputs, and the caller only guarantees Count > 0.
-        float tallRef = heights[Math.Min(heights.Count - 1, (int)(heights.Count * 0.9f))];
-        float minRealHeight = 0.4f * tallRef;
+        float minRealHeight = PunctuationHeightFraction * TallGlyphHeight(heights);
         int lo = 0;
         while (lo < heights.Count && heights[lo] < minRealHeight) lo++;
         // Median over the "real" (non-punctuation) glyphs; fall back to the plain median if every
         // glyph fell below the floor (a row genuinely made only of short marks).
         int midIdx = lo < heights.Count ? (lo + heights.Count) / 2 : heights.Count / 2;
-        return heights[midIdx] * CellGapMultiplier;
+        return heights[midIdx];
     }
 
     /// <summary>
@@ -1008,7 +1069,11 @@ public static class LineDetector
         if (chars.Count == 0) return [];
 
         var heightsSorted = chars.Select(c => c.Height).OrderBy(h => h).ToArray();
+        // When dashes or dot leaders outnumber the letters (a contents list, a dashed rule) the
+        // median is the height of a dash, and every small difference in mid-Y would start a line.
         float refHeight = heightsSorted[heightsSorted.Length / 2];
+        if (refHeight < PunctuationHeightFraction * TallGlyphHeight(heightsSorted))
+            refHeight = MedianTextHeight(heightsSorted);
         if (refHeight <= 0) return [];
 
         // Lift out oversize spanning glyphs (drop caps) before clustering. Only when
@@ -1065,6 +1130,10 @@ public static class LineDetector
             }
         }
         bands.Add(BandOf(chars, clusterStart, chars.Count));
+
+        // A row of nothing but typed spaces, which PDFium may give a hairline box, is blank.
+        bands.RemoveAll(b => b.Bottom - b.Top < refHeight * BlankBandFraction);
+        if (bands.Count == 0) return [];
 
         // Re-attach the lifted oversize glyphs. Each glyph's span and target line are
         // decided against a SNAPSHOT of the clustered line bands, so the outcome is
