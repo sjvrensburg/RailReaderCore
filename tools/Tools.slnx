@@ -3,6 +3,7 @@
   <Project Path="deskew-probe/DeskewProbe.csproj" />
   <Project Path="gpu-pipeline-probe/GpuPipelineProbe.csproj" />
   <Project Path="gpu-threshold-probe/GpuThresholdProbe.csproj" />
+  <Project Path="int8-check/Int8Check.csproj" />
   <Project Path="layout-probe/LayoutProbe.csproj" />
   <Project Path="line-eval/LineEval.csproj" />
   <Project Path="ocr-cost-probe/OcrCostProbe.csproj" />

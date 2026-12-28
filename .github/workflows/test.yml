@@ -89,3 +89,35 @@ jobs:
           name: test-results-${{ matrix.os }}
           path: TestResults/*.trx
           retention-days: 7
+
+  # #243: the INT8 layout models on a CPU without VNNI. Hosted runners vary in CPU, and ONNX Runtime
+  # reads CPUID itself, so the check boots a small QEMU guest whose CPU model lacks the instructions.
+  int8-without-vnni:
+    runs-on: ubuntu-latest
+    if: inputs.os != 'windows-latest'
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.ref }}
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Install QEMU, open KVM and the kernel image to this user
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends qemu-system-x86 cpio
+          sudo chmod a+r "/boot/vmlinuz-$(uname -r)"
+          if [ -e /dev/kvm ]; then sudo chmod a+rw /dev/kvm; fi
+
+      - name: Download the INT8 models
+        run: |
+          scripts/download-model.sh heron-int8
+          scripts/download-model.sh v4-int8
+
+      - name: Check them without VNNI
+        run: tools/int8-check/run-without-vnni.sh models

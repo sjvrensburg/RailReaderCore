@@ -9,9 +9,7 @@ namespace RailReader.Core.Tests;
 /// <summary>Which layout model a Markdown export loads, given the model files on disk.</summary>
 public class MarkdownExportModelSelectionTests
 {
-    // The CPU Heron file depends on the machine's VNNI support (#243).
-    private static LayoutModelDescriptor HeronCpu =>
-        LayoutModelRegistry.Resolve(LayoutModelArchitecture.Heron, AcceleratorPreference.Cpu);
+    private static LayoutModelDescriptor HeronCpu => LayoutModelRegistry.HeronInt8;
 
     private static Func<LayoutModelDescriptor, string?> OnDisk(params LayoutModelDescriptor[] present)
         => d => present.Contains(d) ? "/models/" + d.FileName : null;
@@ -36,21 +34,12 @@ public class MarkdownExportModelSelectionTests
         // Export used to look for V3 only, and ran without layout on such an install.
         => Assert.Equal(HeronCpu, Pick(null, HeronCpu));
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void HeronInt8AloneIsUsedOnAnyCpu(bool int8Safe)
-        // What railreader2's packages carry. Without VNNI the FP32 file is wanted, but INT8 still
-        // beats exporting with no layout at all, which is what 0.102.0 did.
-        => Assert.Equal(LayoutModelRegistry.HeronInt8,
-            MarkdownExportService.SelectCpuModel(null, OnDisk(LayoutModelRegistry.HeronInt8), int8Safe)?.Descriptor);
-
-    [Theory]
-    [InlineData(true, "heron-int8")]
-    [InlineData(false, "heron")]
-    public void WithBothHeronFilesTheCpuDecides(bool int8Safe, string expected)
-        => Assert.Equal(expected, MarkdownExportService.SelectCpuModel(null,
-            OnDisk(LayoutModelRegistry.HeronInt8, LayoutModelRegistry.Heron), int8Safe)?.Descriptor.Id);
+    [Fact]
+    public void HeronFp32RunsOnlyWithoutTheInt8File()
+    {
+        Assert.Equal(LayoutModelRegistry.Heron, Pick(null, LayoutModelRegistry.Heron));
+        Assert.Equal(LayoutModelRegistry.HeronInt8, Pick(null, LayoutModelRegistry.Heron, LayoutModelRegistry.HeronInt8));
+    }
 
     [Fact]
     public void RequestedArchitectureWinsWhenPresent()

@@ -2,8 +2,7 @@
 # Download layout-analysis models from HuggingFace
 #
 # Usage:
-#   ./download-model.sh             # the default model for this CPU: Heron INT8, or Heron FP32
-#                                   # on an x86-64 CPU without VNNI (see below)
+#   ./download-model.sh             # the default model: Heron INT8
 #   ./download-model.sh heron-int8  # Docling Heron, backbone-only INT8 (~69 MB)
 #   ./download-model.sh heron       # Docling Heron FP32, also the GPU model (~164 MB)
 #   ./download-model.sh heron-fp16  # Docling Heron FP16 (~86 MB; kept for reference, not the GPU default)
@@ -68,7 +67,7 @@ download_heron_int8() {
         087ed4fa1ae3ee03003d8f02f8e5c4d1497cb45e4122e62dfa531acbbe841364
 }
 
-# Docling Heron FP32: the upstream export; the GPU model, and the CPU one without VNNI.
+# Docling Heron FP32: the upstream export; the GPU model.
 download_heron() {
     fetch "Docling Heron FP32 (~164 MB)" docling-layout-heron.onnx \
         "${HERON_ONNX_URL:-$HF/docling-project/docling-layout-heron-onnx/resolve/main/model.onnx}" \
@@ -121,21 +120,8 @@ download_v4() {
         16474a93e29625c039920b2b07dee8ec5c1690fbde42b491582a45c664e2705b
 }
 
-# Heron INT8 finds no formulas, captions, algorithms or titles on x86-64 without VNNI (#243), so
-# the default there is FP32, as LayoutModelRegistry.Default is. Only Linux says which it is; other
-# systems get INT8, which Core still loads, with a warning, when it is the only file.
-download_default() {
-    if [ -r /proc/cpuinfo ] && [ "$(uname -m)" = x86_64 ] \
-        && ! grep -qE 'avx512_vnni|avx_vnni' /proc/cpuinfo; then
-        echo "This CPU has no VNNI instructions: using Docling Heron FP32."
-        download_heron
-    else
-        download_heron_int8
-    fi
-}
-
 case "${1:-default}" in
-    default)                      download_default ;;
+    default)                      download_heron_int8 ;;
     heron-int8|heronint8|int8)    download_heron_int8 ;;
     ppdoc|pp|ppdoclayoutv3)       download_ppdoc ;;
     ppdoc-fp16|ppdoclayoutv3-fp16) download_ppdoc_fp16 ;;

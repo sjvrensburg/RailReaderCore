@@ -67,6 +67,14 @@ measured at just 1.03× and isn't worth the threading complexity.
    speedups need a different class of lever (GPU EP, QAT, or a re-exported /
    smaller model) — not more ORT-recipe tuning.
 
+## CPUs without VNNI (#243)
+
+The published file (U8 activations, S8 weights over the full 8-bit range) saturates on x86-64 without
+VNNI. `RailReader.Core.Analysis` handles that with ORT's `session.x64quantprecision`. Measured
+2026-12-28 on a QEMU EPYC-Milan (AVX2 only), 100 held-out pages, against FP32: published file 0.588
+recall; with the option 0.988; signed activations (S8S8) 0.576; 7-bit weights (`reduce_range`) 0.979
+and ~1.4x faster than FP32 there. The check is `tools/int8-check`.
+
 ## Open caveats (before adopting in production)
 
 - **Faithfulness is measured vs FP32 Heron**, not labelled ground truth (no

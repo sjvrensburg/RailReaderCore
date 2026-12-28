@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+- **Fix: INT8 layout models are now correct on CPUs without VNNI (#243)** (Intel before Ice Lake, AMD
+  before Zen 4). ONNX Runtime's fast 8-bit convolutions overflow there. The analyzers now turn on its
+  exact mode (`session.x64quantprecision`) on those CPUs only. On an emulated EPYC Milan, 100
+  held-out pages, agreement with FP32 Heron went from 0.588 recall and no formulas to 0.988 recall and
+  all 258, the same as with VNNI. PP-DocLayoutV4 INT8 went from 0.956 to 0.987 on 50 pages. The model
+  files are unchanged, and so is behaviour on VNNI CPUs.
+  - Heron INT8 is the CPU default everywhere again. Without VNNI it runs at about FP32's speed (up to
+    ~18% slower on AVX-512 without VNNI) from a file less than half the size. The FP32 file is still
+    used when it is the only one installed.
+  - `LayoutModelRegistry.IsDegradedOnThisCpu` is obsolete and always false, and `CpuCandidates` ignores
+    its `int8Safe` parameter. Markdown export no longer warns about INT8.
+  - Update `RailReader.Core` and `RailReader.Core.Analysis` together: the new Core picks INT8 on these
+    CPUs, and only the new Analysis runs it correctly.
+  - `scripts/download-model.sh` fetches Heron INT8 by default on every CPU.
+- New `tools/int8-check`: boots the analyzers in QEMU on a CPU model without VNNI and checks what they
+  find on a known page. CI runs it.
+
 ## 0.103.0 — INT8-only installs export with layout again; PDFium 162 (2026-12-28)
 
 - **Fix: an install with only Heron INT8 exported with no layout analysis on a CPU without VNNI**
