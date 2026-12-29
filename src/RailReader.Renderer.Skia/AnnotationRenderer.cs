@@ -55,11 +55,12 @@ public static class AnnotationRenderer
     [ThreadStatic] private static SKPaint? s_freeTextPaint;
 
     /// <summary>
-    /// Z-order: text-markup (highlight/underline/strikeout/squiggly) → freehand + rects +
+    /// Z-order: images → text-markup (highlight/underline/strikeout/squiggly) → freehand + rects +
     /// free-text → text notes + carets.
     /// </summary>
     internal static int ZOrder(Annotation ann) => ann switch
     {
+        ImageAnnotation      => -1, // under the rest, so what is written on a picture shows
         TextMarkupAnnotation => 0, // Highlight + Underline/StrikeOut/Squiggly
         FreehandAnnotation   => 1,
         RectAnnotation       => 1,
@@ -128,6 +129,9 @@ public static class AnnotationRenderer
                 break;
             case FreeTextAnnotation freeText:
                 DrawFreeText(canvas, freeText, color);
+                break;
+            case ImageAnnotation image:
+                DrawImage(canvas, image);
                 break;
         }
 
@@ -612,6 +616,29 @@ public static class AnnotationRenderer
         canvas.DrawRect(skRect, strokePaint);
     }
 
+    // Decoded pictures, one per Data array, dropped with it. Shared by all threads: an SKImage can be drawn
+    // from any of them, and decoding is the slow part. A null image is one that can't be decoded.
+    private sealed class DecodedImage { public SKImage? Image; }
+    private static readonly ConditionalWeakTable<byte[], DecodedImage> s_images = [];
+
+    private static void DrawImage(SKCanvas canvas, ImageAnnotation image)
+    {
+        var box = SKRect.Create(image.X, image.Y, image.W, image.H);
+        var decoded = s_images.GetValue(image.Data, static data => new DecodedImage { Image = AnnotationImage.Decode(data) }).Image;
+        if (decoded is not null)
+        {
+            canvas.DrawImage(decoded, box, new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear));
+            return;
+        }
+        // A picture that couldn't be read keeps its place, so it can still be seen, moved and deleted.
+        var paint = GetStrokePaint();
+        paint.Color = new SKColor(128, 128, 128, 200);
+        paint.StrokeWidth = 1f;
+        canvas.DrawRect(box, paint);
+        canvas.DrawLine(box.Left, box.Top, box.Right, box.Bottom, paint);
+        canvas.DrawLine(box.Left, box.Bottom, box.Right, box.Top, paint);
+    }
+
     private static void DrawSelectionIndicator(SKCanvas canvas, Annotation annotation)
     {
         var bounds = GetAnnotationBounds(annotation);
@@ -628,12 +655,11 @@ public static class AnnotationRenderer
         var selRect = SKRect.Create(rect.Left - 3, rect.Top - 3, rect.Width + 6, rect.Height + 6);
         canvas.DrawRect(selRect, dashPaint);
 
-        // Draw resize handles for freehand annotations
-        if (annotation is FreehandAnnotation && AnnotationGeometry.CanResize(new RectF(rect.Left, rect.Top, rect.Right, rect.Bottom)))
-            DrawResizeHandles(canvas, selRect);
+        if (AnnotationGeometry.IsResizable(annotation))
+            DrawResizeHandles(canvas, selRect, annotation);
     }
 
-    private static void DrawResizeHandles(SKCanvas canvas, SKRect bounds)
+    private static void DrawResizeHandles(SKCanvas canvas, SKRect bounds, Annotation annotation)
     {
         const float size = 6f;
         const float half = size / 2;
@@ -648,8 +674,10 @@ public static class AnnotationRenderer
         };
 
         var positions = GetHandlePositions(bounds);
-        foreach (var (hx, hy) in positions)
+        for (int i = 0; i < positions.Length; i++)
         {
+            if (!AnnotationGeometry.HasHandle(annotation, (ResizeHandle)(i + 1))) continue;
+            var (hx, hy) = positions[i];
             var handleRect = SKRect.Create(hx - half, hy - half, size, size);
             canvas.DrawRect(handleRect, fill);
             canvas.DrawRect(handleRect, stroke);

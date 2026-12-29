@@ -28,6 +28,8 @@ public static class AnnotationGeometry
                 return new RectF(c.X, c.Y, c.X + c.W, c.Y + c.H);
             case FreeTextAnnotation ft:
                 return new RectF(ft.X, ft.Y, ft.X + ft.W, ft.Y + ft.H);
+            case ImageAnnotation im:
+                return new RectF(im.X, im.Y, im.X + im.W, im.Y + im.H);
             default:
                 return null;
         }
@@ -65,8 +67,8 @@ public static class AnnotationGeometry
     /// Whether (<paramref name="pageX"/>, <paramref name="pageY"/>) lies on the visible part of
     /// <paramref name="annotation"/>, within <paramref name="tolerance"/> page units: a markup's own
     /// line rects (not their union, which for a highlight wrapping onto the next line covers both whole
-    /// rows), a freehand stroke's path, an unfilled rectangle's outline. Notes, free text, carets and
-    /// filled rectangles are solid, so their bounds.
+    /// rows), a freehand stroke's path, an unfilled rectangle's outline. Notes, free text, carets, images
+    /// and filled rectangles are solid, so their bounds.
     /// </summary>
     public static bool HitTest(Annotation annotation, float pageX, float pageY, float tolerance = 4f)
     {
@@ -121,10 +123,20 @@ public static class AnnotationGeometry
     /// can't, so it has no handles — they would cover it and stop it being dragged.</summary>
     internal static bool CanResize(RectF bounds) => bounds.Width >= 1 && bounds.Height >= 1;
 
-    public static ResizeHandle HitTestResizeHandle(FreehandAnnotation annotation, float pageX, float pageY, float tolerance = 8f)
+    /// <summary>Whether <paramref name="annotation"/> has resize handles when selected: ink and images.</summary>
+    public static bool IsResizable(Annotation annotation)
+        => annotation is FreehandAnnotation or ImageAnnotation
+           && GetAnnotationBounds(annotation) is { } bounds && CanResize(bounds);
+
+    /// <summary>Whether <paramref name="annotation"/> offers <paramref name="handle"/>. An image has the
+    /// corners only: it keeps its proportions, so an edge would have nothing to do of its own.</summary>
+    public static bool HasHandle(Annotation annotation, ResizeHandle handle)
+        => handle != ResizeHandle.None && (annotation is not ImageAnnotation
+           || handle is ResizeHandle.TopLeft or ResizeHandle.TopRight or ResizeHandle.BottomLeft or ResizeHandle.BottomRight);
+
+    public static ResizeHandle HitTestResizeHandle(Annotation annotation, float pageX, float pageY, float tolerance = 8f)
     {
-        var bounds = GetAnnotationBounds(annotation);
-        if (bounds is not { } rect || !CanResize(rect)) return ResizeHandle.None;
+        if (!IsResizable(annotation) || GetAnnotationBounds(annotation) is not { } rect) return ResizeHandle.None;
 
         var selRect = new RectF(rect.Left - 3, rect.Top - 3, rect.Right + 3, rect.Bottom + 3);
         var positions = GetHandlePositions(selRect);
@@ -133,7 +145,7 @@ public static class AnnotationGeometry
         {
             float dx = pageX - positions[i].X;
             float dy = pageY - positions[i].Y;
-            if (dx * dx + dy * dy <= tolerance * tolerance)
+            if (HasHandle(annotation, (ResizeHandle)(i + 1)) && dx * dx + dy * dy <= tolerance * tolerance)
                 return (ResizeHandle)(i + 1);
         }
         return ResizeHandle.None;
@@ -174,5 +186,21 @@ public static class AnnotationGeometry
         }
 
         return new RectF(l, t, r, b).Normalized();
+    }
+
+    /// <summary>
+    /// <paramref name="old"/> scaled by dragging a corner <paramref name="handle"/> by (<paramref name="dx"/>,
+    /// <paramref name="dy"/>), with its proportions kept and the opposite corner fixed. The corner follows
+    /// whichever direction asks for the larger box; the longer side never goes under <paramref name="minimum"/>.
+    /// </summary>
+    public static RectF ScaleFromCorner(RectF old, ResizeHandle handle, float dx, float dy, float minimum = 10f)
+    {
+        bool left = handle is ResizeHandle.TopLeft or ResizeHandle.BottomLeft;
+        bool top = handle is ResizeHandle.TopLeft or ResizeHandle.TopRight;
+        float scale = Math.Max((old.Width + (left ? -dx : dx)) / old.Width, (old.Height + (top ? -dy : dy)) / old.Height);
+        scale = Math.Max(scale, minimum / Math.Max(old.Width, old.Height));
+        float w = old.Width * scale, h = old.Height * scale;
+        float x = left ? old.Right - w : old.Left, y = top ? old.Bottom - h : old.Top;
+        return new RectF(x, y, x + w, y + h);
     }
 }

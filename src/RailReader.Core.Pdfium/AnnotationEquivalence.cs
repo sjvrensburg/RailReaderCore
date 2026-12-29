@@ -23,6 +23,7 @@ internal static class AnnotationEquivalence
     /// not <see cref="Annotation.ColorComponents"/>, which is only populated on read.</summary>
     private static bool StyleEquivalent(Annotation a, Annotation b)
     {
+        if (a is ImageAnnotation) return true; // drawn as it is: neither colour nor opacity applies
         if (!string.Equals(a.Color, b.Color, StringComparison.OrdinalIgnoreCase)) return false;
         if (Math.Abs(a.Opacity - b.Opacity) > 0.01f) return false;
         if (a is RectAnnotation ra && b is RectAnnotation rb)
@@ -80,6 +81,10 @@ internal static class AnnotationEquivalence
                     && Math.Abs(fta.FontSize - ftb.FontSize) <= 0.1f;
             case RectAnnotation ra when b is RectAnnotation rb:
                 return Close(ra.X, rb.X) && Close(ra.Y, rb.Y) && Close(ra.W, rb.W) && Close(ra.H, rb.H);
+            case ImageAnnotation ia when b is ImageAnnotation ib:
+                // Not the picture's bytes: they are encoded afresh when read back from a PDF.
+                return Close(ia.X, ib.X) && Close(ia.Y, ib.Y) && Close(ia.W, ib.W) && Close(ia.H, ib.H)
+                    && ia.PixelWidth == ib.PixelWidth && ia.PixelHeight == ib.PixelHeight;
             default:
                 return false;
         }

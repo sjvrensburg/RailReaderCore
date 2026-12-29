@@ -77,7 +77,7 @@ public static class AnnotationExportService
                             // would duplicate every native annotation in the exported file.
                             foreach (var ann in pageAnns)
                                 if (ann.Source != AnnotationSource.InPdf)
-                                    PdfAnnotationWriter.WriteAnnotationToPage(page, ann, tx);
+                                    PdfAnnotationWriter.WriteAnnotationToPage(destDoc, page, ann, tx);
                         }
                         finally
                         {

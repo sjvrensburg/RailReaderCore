@@ -72,10 +72,44 @@ internal static class PdfiumNative
     // Rendering into a caller-owned buffer (tiled page render, issue #147). FPDFBitmap_CreateEx wraps
     // `firstScan` without copying, so a band of a larger bitmap is rendered by pointing it at the
     // band's first row with the full bitmap's stride. Format 4 = FPDFBitmap_BGRA.
+    internal const int FPDFBitmap_BGRx = 3;
     internal const int FPDFBitmap_BGRA = 4;
+    internal const int FPDFBitmap_BGRA_Premul = 5;
     [DllImport(Lib)] internal static extern IntPtr FPDFBitmap_CreateEx(int width, int height, int format,
         IntPtr firstScan, int stride);
     [DllImport(Lib)] internal static extern void FPDFBitmap_Destroy(IntPtr bitmap);
+    [DllImport(Lib)] internal static extern int FPDFBitmap_GetFormat(IntPtr bitmap);
+    [DllImport(Lib)] internal static extern int FPDFBitmap_GetWidth(IntPtr bitmap);
+    [DllImport(Lib)] internal static extern int FPDFBitmap_GetHeight(IntPtr bitmap);
+    [DllImport(Lib)] internal static extern int FPDFBitmap_GetStride(IntPtr bitmap);
+    [DllImport(Lib)] internal static extern IntPtr FPDFBitmap_GetBuffer(IntPtr bitmap);
+
+    // Image objects, and an annotation's own page objects (image annotations). FPDFAnnot_AppendObject
+    // takes ownership of the object and supports ink and stamp annotations only.
+    [DllImport(Lib)] internal static extern int FPDFAnnot_GetObjectCount(IntPtr annot);
+    [DllImport(Lib)] internal static extern IntPtr FPDFAnnot_GetObject(IntPtr annot, int index);
+    [DllImport(Lib)] internal static extern bool FPDFAnnot_AppendObject(IntPtr annot, IntPtr pageObject);
+    [DllImport(Lib)] internal static extern IntPtr FPDFPageObj_NewImageObj(IntPtr document);
+    [DllImport(Lib)] internal static extern bool FPDFImageObj_SetBitmap(IntPtr pages, int count, IntPtr imageObject, IntPtr bitmap);
+    [DllImport(Lib)] internal static extern bool FPDFImageObj_LoadJpegFileInline(IntPtr pages, int count, IntPtr imageObject,
+        ref FpdfFileAccess fileAccess);
+    [DllImport(Lib)] internal static extern bool FPDFImageObj_GetImagePixelSize(IntPtr imageObject, out uint width, out uint height);
+    [DllImport(Lib)] internal static extern IntPtr FPDFImageObj_GetRenderedBitmap(IntPtr document, IntPtr page, IntPtr imageObject);
+    [DllImport(Lib)] internal static extern int FPDFImageObj_GetImageFilterCount(IntPtr imageObject);
+    // The C type is `unsigned long`: 4 bytes on Windows, 8 elsewhere.
+    [DllImport(Lib)] internal static extern CULong FPDFImageObj_GetImageFilter(IntPtr imageObject, int index, byte[] buffer, CULong length);
+    [DllImport(Lib)] internal static extern CULong FPDFImageObj_GetImageDataRaw(IntPtr imageObject, byte[]? buffer, CULong length);
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    internal delegate int GetBlockDelegate(IntPtr param, CULong position, IntPtr buffer, CULong size);
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct FpdfFileAccess
+    {
+        public CULong FileLen;
+        public IntPtr GetBlock;
+        public IntPtr Param;
+    }
     // rotate is in clockwise quarter-turns on top of the page's own /Rotate; flags 0 = no annotations,
     // full anti-aliasing (PDFtoImage's RenderOptions defaults, which RenderPage uses).
     [DllImport(Lib)] internal static extern void FPDF_RenderPageBitmap(IntPtr bitmap, IntPtr page,
@@ -260,6 +294,7 @@ internal static class PdfiumNative
     internal const int FPDF_ANNOT_UNDERLINE = 10;
     internal const int FPDF_ANNOT_SQUIGGLY = 11;
     internal const int FPDF_ANNOT_STRIKEOUT = 12;
+    internal const int FPDF_ANNOT_STAMP = 13;
     internal const int FPDF_ANNOT_CARET = 14;
     internal const int FPDF_ANNOT_INK = 15;
     internal const int FPDF_ANNOT_POPUP = 16;

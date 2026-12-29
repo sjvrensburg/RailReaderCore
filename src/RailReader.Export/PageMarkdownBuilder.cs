@@ -123,7 +123,7 @@ public static class PageMarkdownBuilder
         var body = new StringBuilder();
         foreach (var ann in annotations.Annotations)
         {
-            var category = CategoryOf(categories, ann.Color);
+            var category = ann is ImageAnnotation ? null : CategoryOf(categories, ann.Color); // a picture has no colour of its own
             if (ann is TextMarkupAnnotation markup)
                 AppendMarkup(body, markup, pageText, category);
             else
@@ -170,6 +170,7 @@ public static class PageMarkdownBuilder
         CaretAnnotation => "Inserted text",
         RectAnnotation => "Box",
         FreehandAnnotation => "Drawing",
+        ImageAnnotation => "Image",
         _ => "Annotation",
     };
 

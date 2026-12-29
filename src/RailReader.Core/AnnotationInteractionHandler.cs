@@ -566,13 +566,49 @@ public sealed class AnnotationInteractionHandler
         return ft;
     }
 
+    /// <summary>A pasted picture shows at 96 pixels to the inch, the usual screen, before it is fitted.</summary>
+    private const float PointsPerPixel = 72f / 96f;
+
+    /// <summary>
+    /// Places a picture on <paramref name="vp"/>'s current page, centred on (<paramref name="centreX"/>,
+    /// <paramref name="centreY"/>) and selected. It gets its natural size, scaled down to fit
+    /// <paramref name="maxWidth"/> × <paramref name="maxHeight"/> (the part of the page in view, say) and the
+    /// page, and is kept on the page. Returns false when there is no view, no picture, or the view is
+    /// rotated (<see cref="IsPasteBlockedByRotation"/>).
+    /// </summary>
+    public bool AddImage(Viewport? vp, ImageAnnotation image, float centreX, float centreY,
+        float maxWidth = float.MaxValue, float maxHeight = float.MaxValue)
+    {
+        if (vp is null || IsPasteBlockedByRotation(vp)) return false;
+        if (image is not { Data.Length: > 0, PixelWidth: > 0, PixelHeight: > 0 }) return false;
+
+        float pageW = (float)vp.PageWidth, pageH = (float)vp.PageHeight;
+        if (pageW > 0 && pageH > 0) (maxWidth, maxHeight) = (Math.Min(maxWidth, pageW), Math.Min(maxHeight, pageH));
+        float w = image.PixelWidth * PointsPerPixel, h = image.PixelHeight * PointsPerPixel;
+        float scale = Math.Min(1f, Math.Min(maxWidth / w, maxHeight / h));
+        (image.W, image.H) = (w * scale, h * scale);
+        (image.X, image.Y) = (centreX - image.W / 2, centreY - image.H / 2);
+        if (pageW > 0 && pageH > 0)
+        {
+            image.X = Math.Clamp(image.X, 0, Math.Max(0, pageW - image.W));
+            image.Y = Math.Clamp(image.Y, 0, Math.Max(0, pageH - image.H));
+        }
+
+        int page = vp.CurrentPage;
+        vp.Owner.AddAnnotation(page, Stamp(image));
+        if (!vp.Owner.Annotations.Pages.TryGetValue(page, out var list) || !list.Contains(image)) return false;
+        SelectedAnnotation = image;
+        return true;
+    }
+
     private void EraseAtPoint(Viewport vp, float pageX, float pageY)
     {
         var list = GetCurrentPageAnnotations(vp);
         if (list is null) return;
         for (int i = list.Count - 1; i >= 0; i--)
         {
-            if (AnnotationGeometry.HitTest(list[i], pageX, pageY))
+            // Rubbing out ink on a picture must not take the picture: select it and delete it instead.
+            if (list[i] is not ImageAnnotation && AnnotationGeometry.HitTest(list[i], pageX, pageY))
             {
                 var erased = list[i];
                 vp.Owner.RemoveAnnotation(vp.CurrentPage, erased);
@@ -765,35 +801,37 @@ public sealed class AnnotationInteractionHandler
         if (vp is null) return false;
         var list = GetCurrentPageAnnotations(vp);
 
-        // First check resize handles on selected freehand
-        if (SelectedAnnotation is FreehandAnnotation selectedFreehand && list is not null)
+        // First check resize handles on the selected ink or image
+        if (SelectedAnnotation is (FreehandAnnotation or ImageAnnotation) and { } resizable && list is not null)
         {
-            var handle = AnnotationGeometry.HitTestResizeHandle(selectedFreehand, pageX, pageY);
+            var handle = AnnotationGeometry.HitTestResizeHandle(resizable, pageX, pageY);
             if (handle != ResizeHandle.None)
             {
                 _resizeHandle = handle;
                 _dragStartPageX = pageX;
                 _dragStartPageY = pageY;
-                var bounds = AnnotationGeometry.GetAnnotationBounds(selectedFreehand);
+                var bounds = AnnotationGeometry.GetAnnotationBounds(resizable);
                 _resizeStartBounds = bounds ?? RectF.Empty;
-                _resizeOriginalPoints = [.. selectedFreehand.Points];
+                _resizeOriginalPoints = resizable is FreehandAnnotation ink ? [.. ink.Points] : null;
                 return true;
             }
         }
 
         // Hit-test annotations (top to bottom) against what is drawn. A highlight is drawn over the
         // text, so it can still lie on a note or box drawn earlier: movable annotations win over
-        // markup, otherwise a select-only highlight would make them unreachable.
+        // markup, otherwise a select-only highlight would make them unreachable. An image is drawn under
+        // everything, so whatever lies on it wins, except markup.
         if (list is not null)
         {
-            int hitIndex = -1, markupIndex = -1;
+            int hitIndex = -1, imageIndex = -1, markupIndex = -1;
             for (int i = list.Count - 1; i >= 0 && hitIndex < 0; i--)
             {
                 if (!AnnotationGeometry.HitTest(list[i], pageX, pageY)) continue;
                 if (list[i] is TextMarkupAnnotation) { if (markupIndex < 0) markupIndex = i; }
+                else if (list[i] is ImageAnnotation) { if (imageIndex < 0) imageIndex = i; }
                 else hitIndex = i;
             }
-            if (hitIndex < 0) hitIndex = markupIndex;
+            if (hitIndex < 0) hitIndex = imageIndex >= 0 ? imageIndex : markupIndex;
             // A selected movable annotation shows its selection box, so anywhere inside that box grabs
             // it; otherwise moving a thin stroke or an outline would mean hitting its line exactly.
             if (hitIndex < 0 && SelectedAnnotation is { } selected and not TextMarkupAnnotation
@@ -845,6 +883,12 @@ public sealed class AnnotationInteractionHandler
             ResizeFreehand(freehand, pageX, pageY);
             return true;
         }
+        if (_resizeHandle != ResizeHandle.None && SelectedAnnotation is ImageAnnotation image)
+        {
+            ResizeImageAction.Apply(image, AnnotationGeometry.ScaleFromCorner(_resizeStartBounds, _resizeHandle,
+                pageX - _dragStartPageX, pageY - _dragStartPageY));
+            return true;
+        }
 
         if (_dragAnnotation is null) return false;
 
@@ -874,6 +918,17 @@ public sealed class AnnotationInteractionHandler
             }
             _resizeHandle = ResizeHandle.None;
             _resizeOriginalPoints = null;
+            return true;
+        }
+        if (_resizeHandle != ResizeHandle.None && SelectedAnnotation is ImageAnnotation image)
+        {
+            _resizeHandle = ResizeHandle.None;
+            var box = new RectF(image.X, image.Y, image.X + image.W, image.Y + image.H);
+            if (Math.Abs(box.Width - _resizeStartBounds.Width) > 0.1f || Math.Abs(box.Height - _resizeStartBounds.Height) > 0.1f)
+            {
+                image.ModifiedUtc = DateTimeOffset.UtcNow;
+                vp.Owner.PushUndoAction(new ResizeImageAction(image, _resizeStartBounds, box));
+            }
             return true;
         }
 
@@ -964,6 +1019,10 @@ public sealed class AnnotationInteractionHandler
             case FreeTextAnnotation ft:
                 ft.X = original.X + dx;
                 ft.Y = original.Y + dy;
+                break;
+            case ImageAnnotation im:
+                im.X = original.X + dx;
+                im.Y = original.Y + dy;
                 break;
         }
     }
