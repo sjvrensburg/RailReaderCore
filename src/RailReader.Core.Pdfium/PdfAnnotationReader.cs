@@ -56,7 +56,7 @@ public sealed class PdfAnnotationReader
                     }
                     try
                     {
-                        var pageAnnots = ReadPage(page);
+                        var pageAnnots = ReadPage(page, doc);
                         if (pageAnnots.Count > 0)
                             file.Pages[pageIndex] = pageAnnots;
                     }
@@ -80,7 +80,7 @@ public sealed class PdfAnnotationReader
         return file;
     }
 
-    private static List<Annotation> ReadPage(IntPtr page)
+    private static List<Annotation> ReadPage(IntPtr page, IntPtr doc)
     {
         var result = new List<Annotation>();
         var tx = GetPageTransform(page);
@@ -92,7 +92,7 @@ public sealed class PdfAnnotationReader
             if (annot == IntPtr.Zero) continue;
             try
             {
-                var mapped = ReadSingle(annot, tx);
+                var mapped = ReadSingle(annot, tx, doc);
                 if (mapped is not null) result.Add(mapped);
             }
             finally
@@ -109,10 +109,12 @@ public sealed class PdfAnnotationReader
     /// metadata), or null for unsupported subtypes. Shared with the reconciling writer.
     /// Caller owns the handle and holds <see cref="PdfiumGate.Lock"/>.
     /// </summary>
-    internal static Annotation? ReadSingle(IntPtr annot, in PageTransform tx)
+    /// <param name="doc">The document, to read an image annotation's picture too; zero leaves
+    /// <see cref="ImageAnnotation.Data"/> empty, which is all a comparison needs.</param>
+    internal static Annotation? ReadSingle(IntPtr annot, in PageTransform tx, IntPtr doc = default)
     {
         int subtype = FPDFAnnot_GetSubtype(annot);
-        var mapped = Map(annot, subtype, tx);
+        var mapped = Map(annot, subtype, tx, doc);
         if (mapped is null) return null;
         ApplyCommonMetadata(annot, mapped);
         return mapped;
@@ -120,10 +122,15 @@ public sealed class PdfAnnotationReader
 
     /// <summary>
     /// False for an annotation of a subtype the reader maps but which it leaves out all the same: ink
-    /// with no points. The writer must not take its absence from the model for a deletion (#254).
+    /// with no points, and a stamp that isn't an image annotation of RailReader's. The writer must not take its absence from the model for a deletion (#254).
     /// </summary>
     internal static bool IsSurfaced(IntPtr annot)
-        => FPDFAnnot_GetSubtype(annot) != FPDF_ANNOT_INK || ReadInkStrokeLengths(annot).Count > 0;
+        => FPDFAnnot_GetSubtype(annot) switch
+        {
+            FPDF_ANNOT_INK => ReadInkStrokeLengths(annot).Count > 0,
+            FPDF_ANNOT_STAMP => PdfImageStamp.ImageObjectOf(annot) != IntPtr.Zero,
+            _ => true,
+        };
 
     /// <summary>The number of points in each non-empty stroke, in the order <see cref="ReadInk"/> joins them.</summary>
     internal static List<int> ReadInkStrokeLengths(IntPtr annot)
@@ -135,7 +142,7 @@ public sealed class PdfAnnotationReader
         return lengths;
     }
 
-    private static Annotation? Map(IntPtr annot, int subtype, in PageTransform tx)
+    private static Annotation? Map(IntPtr annot, int subtype, in PageTransform tx, IntPtr doc)
     {
         switch (subtype)
         {
@@ -186,6 +193,13 @@ public sealed class PdfAnnotationReader
                 var ink = new FreehandAnnotation { Points = points, StrokeLengths = ReadInkStrokeLengths(annot) };
                 if (FPDFAnnot_GetBorder(annot, out _, out _, out float bw) && bw > 0) ink.StrokeWidth = bw;
                 return ink;
+            }
+
+            case FPDF_ANNOT_STAMP:
+            {
+                if (PdfImageStamp.Read(annot, doc) is not { } image) return null;
+                (image.X, image.Y, image.W, image.H) = ReadRect(annot, tx);
+                return image;
             }
 
             // Link → IPdfLinkService; Popup → companion of its parent; everything else

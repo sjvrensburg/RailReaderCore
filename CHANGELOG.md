@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.109.0 — pictures as annotations (2026-12-29)
+
+- **New: pictures as annotations** — `ImageAnnotation` is a picture placed on the page. `AnnotationImage.Create`
+  (Renderer.Skia) makes one from any image format Skia reads (EXIF orientation applied, scaled down to 8 megapixels),
+  and `AnnotationInteractionHandler.AddImage` sizes, places and selects it. It can be moved, resized from its corners
+  with its proportions kept, copied and pasted, and undone. It is drawn under the other annotations, and the eraser
+  leaves it alone.
+- In a PDF it is a `/Stamp` whose appearance is the picture (transparency included, upright on a page with
+  `/Rotate`), so every viewer shows it. JPEGs are embedded as they are. Stamps other programs made are still neither
+  read nor changed.
+- `AnnotationGeometry.HitTestResizeHandle` takes any `Annotation`; `IsResizable` and `HasHandle` say which have
+  handles.
+- A sidecar or JSON export holding a picture can't be read by earlier versions, which don't know the `image` type.
+
 ## 0.108.0 — lines with formulas keep all their words, hats and superscripts (2026-12-28)
 
 - **Fix: words beside an inline formula could be in no block (#268)** — for a short line such as "where

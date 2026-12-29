@@ -68,6 +68,7 @@ public enum ReviewState
 [JsonDerivedType(typeof(RectAnnotation), "rect")]
 [JsonDerivedType(typeof(CaretAnnotation), "caret")]
 [JsonDerivedType(typeof(FreeTextAnnotation), "free_text")]
+[JsonDerivedType(typeof(ImageAnnotation), "image")]
 public abstract partial class Annotation
 {
     public string Color { get; set; } = "#FFFF00";
@@ -266,6 +267,28 @@ public class FreeTextAnnotation : Annotation
 
     /// <summary>Text point size, written into /DA. Defaults to 12.</summary>
     public float FontSize { get; set; } = 12f;
+}
+
+/// <summary>
+/// A picture placed on the page (a pasted screenshot or photo). PDF /Stamp with the picture as its
+/// appearance, so any viewer shows it. Make one with <c>AnnotationImage.Create</c> (RailReader.Renderer.Skia),
+/// which turns any image format into what the PDF writer takes, and place it with
+/// <see cref="AnnotationInteractionHandler.AddImage"/>. Stamps other programs made are not surfaced.
+/// <see cref="Annotation.Color"/> and <see cref="Annotation.Opacity"/> mean nothing here.
+/// </summary>
+public class ImageAnnotation : Annotation
+{
+    public float X { get; set; }
+    public float Y { get; set; }
+    public float W { get; set; }
+    public float H { get; set; }
+
+    /// <summary>The picture: a JPEG or an 8-bit PNG file. Replace the array rather than change its bytes
+    /// (the renderer caches by reference). Empty when a PDF's picture couldn't be read.</summary>
+    public byte[] Data { get; set; } = [];
+
+    public int PixelWidth { get; set; }
+    public int PixelHeight { get; set; }
 }
 
 public interface IUndoAction
@@ -477,6 +500,7 @@ public class PositionSnapshot
         RectAnnotation r => new() { X = r.X, Y = r.Y },
         CaretAnnotation c => new() { X = c.X, Y = c.Y },
         FreeTextAnnotation ft => new() { X = ft.X, Y = ft.Y },
+        ImageAnnotation im => new() { X = im.X, Y = im.Y },
         _ => new(),
     };
 
@@ -502,6 +526,9 @@ public class PositionSnapshot
             case FreeTextAnnotation ft:
                 ft.X = X; ft.Y = Y;
                 break;
+            case ImageAnnotation im:
+                im.X = X; im.Y = Y;
+                break;
         }
     }
 }
@@ -520,4 +547,13 @@ public sealed class ResizeFreehandAction(
 {
     public void Undo(AnnotationFile file) => annotation.Points = [.. oldPoints];
     public void Redo(AnnotationFile file) => annotation.Points = [.. newPoints];
+}
+
+public sealed class ResizeImageAction(ImageAnnotation annotation, RectF oldBounds, RectF newBounds) : IUndoAction
+{
+    public void Undo(AnnotationFile file) => Apply(annotation, oldBounds);
+    public void Redo(AnnotationFile file) => Apply(annotation, newBounds);
+
+    internal static void Apply(ImageAnnotation image, RectF box)
+        => (image.X, image.Y, image.W, image.H) = (box.Left, box.Top, box.Width, box.Height);
 }

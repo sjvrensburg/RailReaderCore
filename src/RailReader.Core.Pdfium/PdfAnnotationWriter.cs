@@ -70,7 +70,7 @@ public sealed class PdfAnnotationWriter
                         {
                             var tx = GetPageTransform(page);
                             foreach (var ann in authored)
-                                WriteAnnotationToPage(page, ann, tx);
+                                WriteAnnotationToPage(doc, page, ann, tx);
                         }
                         finally
                         {
@@ -168,7 +168,7 @@ public sealed class PdfAnnotationWriter
                         if (page == IntPtr.Zero) continue;
                         try
                         {
-                            deleted |= ReconcilePage(page, file.Pages[pageIndex], recreated, written, carets, plan);
+                            deleted |= ReconcilePage(doc, page, file.Pages[pageIndex], recreated, written, carets, plan);
                         }
                         finally
                         {
@@ -208,7 +208,7 @@ public sealed class PdfAnnotationWriter
     /// <param name="plan">The post-pass plan (null when there is none), to which links that only this
     /// pass can see are added: a recreated reply's link to a parent the model can't name.</param>
     /// <returns>True when an annotation was deleted from the page for good (not to be recreated).</returns>
-    private static bool ReconcilePage(IntPtr page, List<Annotation> desired, HashSet<string> recreated,
+    private static bool ReconcilePage(IntPtr doc, IntPtr page, List<Annotation> desired, HashSet<string> recreated,
         HashSet<string> written, Dictionary<string, CaretRetype>? carets, ReplyLinkPlan? plan)
     {
         var tx = GetPageTransform(page);
@@ -263,6 +263,7 @@ public sealed class PdfAnnotationWriter
                 // Markup or ink with no geometry to write (a highlight without /QuadPoints) can't be
                 // recreated — deleting it would be all that happened — so it is edited in place too.
                 if ((want is TextMarkupAnnotation or FreehandAnnotation or RectAnnotation && HasGeometry(want))
+                    || (want is ImageAnnotation { Data.Length: > 0 } wi && current is ImageAnnotation ci && !SameBox(ci, wi))
                     || (want is CaretAnnotation wc && carets is not null && current is CaretAnnotation cc
                         && CaretAppearanceChanged(cc, wc) && CaretIsPlain(annot)))
                 {
@@ -326,7 +327,7 @@ public sealed class PdfAnnotationWriter
             // Only mark it persisted if an annotation was actually written — empty-geometry
             // annots (0 rects / 0 ink points) and Carets write nothing, and must NOT be
             // flagged InPdf or they'd be lost from both the PDF and the sidecar.
-            if (WriteAnnotationToPage(page, ann, tx, carets))
+            if (WriteAnnotationToPage(doc, page, ann, tx, carets))
             {
                 ann.Source = AnnotationSource.InPdf;
                 ann.WrittenByRailReader = true;   // ShouldMark held: it wasn't in the PDF yet
@@ -344,7 +345,7 @@ public sealed class PdfAnnotationWriter
             bool marked = ShouldMark(ann);   // before Source flips to InPdf
             bool wrote = ann is FreehandAnnotation ink
                 ? WriteInk(page, ink, tx, strokes.GetValueOrDefault(ink.NativeId!))
-                : WriteAnnotationToPage(page, ann, tx, carets);
+                : WriteAnnotationToPage(doc, page, ann, tx, carets);
             if (wrote)
             {
                 ann.Source = AnnotationSource.InPdf;
@@ -577,6 +578,9 @@ public sealed class PdfAnnotationWriter
         }
     }
 
+    private static bool SameBox(ImageAnnotation a, ImageAnnotation b)
+        => MathF.Abs(a.X - b.X) <= 0.01f && MathF.Abs(a.Y - b.Y) <= 0.01f && MathF.Abs(a.W - b.W) <= 0.01f && MathF.Abs(a.H - b.H) <= 0.01f;
+
     /// <summary>The colour, opacity or box differ — what a caret's appearance stream depends on.</summary>
     private static bool CaretAppearanceChanged(CaretAnnotation current, CaretAnnotation want)
     {
@@ -610,7 +614,7 @@ public sealed class PdfAnnotationWriter
     private static bool IsManagedSubtype(int subtype) => subtype is
         FPDF_ANNOT_TEXT or FPDF_ANNOT_FREETEXT or FPDF_ANNOT_SQUARE or
         FPDF_ANNOT_HIGHLIGHT or FPDF_ANNOT_UNDERLINE or FPDF_ANNOT_SQUIGGLY or
-        FPDF_ANNOT_STRIKEOUT or FPDF_ANNOT_CARET or FPDF_ANNOT_INK;
+        FPDF_ANNOT_STRIKEOUT or FPDF_ANNOT_CARET or FPDF_ANNOT_INK or FPDF_ANNOT_STAMP;
 
     /// <summary>
     /// In-place edit for rect-based annotations that PDFium can't (or shouldn't) recreate —
@@ -625,6 +629,9 @@ public sealed class PdfAnnotationWriter
             TextNoteAnnotation tn => StickyRect(tn.X, tn.Y, tx),
             CaretAnnotation c => BoxRect(c.X, c.Y, c.W, c.H, tx),
             FreeTextAnnotation ft => BoxRect(ft.X, ft.Y, ft.W, ft.H, tx),
+            // Only with a picture that couldn't be read, or its box would be redrawn by recreating it: a
+            // viewer fits the appearance to the new /Rect.
+            ImageAnnotation { Data.Length: 0 } im => BoxRect(im.X, im.Y, im.W, im.H, tx),
             _ => null,
         };
         if (rect is { } r) FPDFAnnot_SetRect(annot, ref r);
@@ -636,7 +643,7 @@ public sealed class PdfAnnotationWriter
         {
             SetString(annot, "DA", BuildFreeTextDa(ft2));
         }
-        else
+        else if (ann is not ImageAnnotation)
         {
             var color = ResolveColor(ann);
             FPDFAnnot_SetColor(annot, FPDFANNOT_COLORTYPE_COLOR, color.R, color.G, color.B, color.A);
@@ -681,7 +688,7 @@ public sealed class PdfAnnotationWriter
     /// unsupported subtype or empty geometry, so the caller can avoid marking it persisted).</summary>
     /// <param name="carets">Where caret placeholders are recorded for the post-pass to retype; null when
     /// no post-pass will run (export, or the writer's no-links retry), and then carets are skipped.</param>
-    internal static bool WriteAnnotationToPage(IntPtr page, Annotation ann, in PageTransform tx,
+    internal static bool WriteAnnotationToPage(IntPtr doc, IntPtr page, Annotation ann, in PageTransform tx,
         Dictionary<string, CaretRetype>? carets = null)
     {
         switch (ann)
@@ -704,6 +711,8 @@ public sealed class PdfAnnotationWriter
                 return false;
             case FreeTextAnnotation ft:
                 return WriteFreeText(page, ft, tx);
+            case ImageAnnotation { Data.Length: > 0 } im:
+                return WriteImage(doc, page, im, tx);
             default:
                 return false;
         }
@@ -854,6 +863,27 @@ public sealed class PdfAnnotationWriter
         finally
         {
             FPDFPage_CloseAnnot(annot);
+        }
+    }
+
+    private static bool WriteImage(IntPtr doc, IntPtr page, ImageAnnotation im, in PageTransform tx)
+    {
+        var annot = FPDFPage_CreateAnnot(page, FPDF_ANNOT_STAMP);
+        if (annot == IntPtr.Zero) return false;
+        bool ok = false;
+        try
+        {
+            // The box first: PDFium gives the appearance the /Rect the annotation has at that moment.
+            var rect = BoxRect(im.X, im.Y, im.W, im.H, tx);
+            FPDFAnnot_SetRect(annot, ref rect);
+            ok = PdfImageStamp.Fill(doc, annot, im, tx);
+            if (ok) ApplyCommonMetadata(annot, im);
+            return ok;
+        }
+        finally
+        {
+            FPDFPage_CloseAnnot(annot);
+            if (!ok) FPDFPage_RemoveAnnot(page, FPDFPage_GetAnnotCount(page) - 1); // don't leave an empty stamp
         }
     }
 
